@@ -101,10 +101,18 @@
   const NAV_ITEMS = [
     { id: 'overview', label: '總覽', icon: 'grid' },
     { id: 'ranking', label: '綜合排名', icon: 'trophy' },
+    { id: 'shop', label: '積分商城', icon: 'gift' },
     { id: 'profile', label: '學習檔案', icon: 'user' }
   ];
 
   const ADMIN_NAV = { id: 'admin', label: '用戶管理', icon: 'users' };
+
+  const SHOP_ICON_PICKS = [
+    '🎁', '🍦', '🎬', '🎮', '📚', '🧸', '🍕', '🚲',
+    '🎨', '⏰', '🌟', '🎫', '🍰', '🏀', '🎵', '🌈'
+  ];
+
+  const DEFAULT_SHOP_CATEGORIES = ['特權', '零食', '玩具', '活動', '其他'];
 
   const AVATAR_PICKS = [
     '🐱', '🐶', '🐰', '🦊', '🐼', '🐨',
@@ -132,7 +140,11 @@
     search: '<circle cx="11" cy="11" r="6.5"></circle><path d="M16 16l4 4"></path>',
     edit: '<path d="M4 20l4-1 10-10a2.1 2.1 0 0 0-3-3L5 16l-1 4Z"></path><path d="M14 6l4 4"></path>',
     rotate: '<path d="M4 10a8 8 0 1 1 2 7"></path><path d="M4 4v6h6"></path>',
-    trash: '<path d="M4 7h16"></path><path d="M9 7V4h6v3"></path><path d="M6 7l1 13h10l1-13"></path><path d="M10 11v5"></path><path d="M14 11v5"></path>'
+    trash: '<path d="M4 7h16"></path><path d="M9 7V4h6v3"></path><path d="M6 7l1 13h10l1-13"></path><path d="M10 11v5"></path><path d="M14 11v5"></path>',
+    gift: '<rect x="3" y="8" width="18" height="4" rx="1"></rect><path d="M12 8v13"></path><path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"></path><path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5"></path>',
+    check: '<path d="M20 6 9 17l-5-5"></path>',
+    plus: '<path d="M12 5v14"></path><path d="M5 12h14"></path>',
+    coins: '<circle cx="9" cy="10" r="5"></circle><path d="M14.5 9.2A5 5 0 1 1 10 17"></path>'
   };
 
   const state = {
@@ -147,7 +159,24 @@
     adminRole: 'all',
     editingUserId: null,
     confirmAction: null,
-    collapsed: false
+    collapsed: false,
+    shopSummary: null,
+    shopTab: 'browse',
+    shopCategory: 'all',
+    shopQuery: '',
+    shopOnlyAffordable: false,
+    shopAdminItems: null,
+    shopAdminItemStatus: 'all',
+    shopAdminItemQuery: '',
+    shopAdminRedemptions: null,
+    shopAdminBalances: [],
+    shopAdminPendingCount: 0,
+    shopOrderStatus: 'all',
+    shopOrderUserId: '',
+    redeemingItem: null,
+    editingShopItemId: null,
+    handlingOrder: null,
+    shopSeeding: false
   };
 
   const els = {
@@ -195,6 +224,41 @@
     confirmMessage: document.getElementById('confirm-message'),
     confirmError: document.getElementById('confirm-error'),
     confirmAccept: document.getElementById('confirm-accept'),
+    redeemDialog: document.getElementById('redeem-dialog'),
+    redeemSummary: document.getElementById('redeem-summary'),
+    redeemBreakdown: document.getElementById('redeem-breakdown'),
+    redeemForm: document.getElementById('redeem-form'),
+    redeemNote: document.getElementById('redeem-note'),
+    redeemNoteCount: document.getElementById('redeem-note-count'),
+    redeemError: document.getElementById('redeem-error'),
+    redeemSubmit: document.getElementById('redeem-submit'),
+    shopItemDialog: document.getElementById('shop-item-dialog'),
+    shopItemDialogTitle: document.getElementById('shop-item-dialog-title'),
+    shopItemForm: document.getElementById('shop-item-form'),
+    shopItemName: document.getElementById('shop-item-name'),
+    shopItemNameError: document.getElementById('shop-item-name-error'),
+    shopItemIcon: document.getElementById('shop-item-icon'),
+    shopIconPicks: document.getElementById('shop-icon-picks'),
+    shopItemIconPreview: document.getElementById('shop-item-icon-preview'),
+    shopItemCategory: document.getElementById('shop-item-category'),
+    shopItemCost: document.getElementById('shop-item-cost'),
+    shopItemStock: document.getElementById('shop-item-stock'),
+    shopItemSort: document.getElementById('shop-item-sort'),
+    shopItemDesc: document.getElementById('shop-item-desc'),
+    shopItemDescCount: document.getElementById('shop-item-desc-count'),
+    shopItemEnabled: document.getElementById('shop-item-enabled'),
+    shopItemError: document.getElementById('shop-item-error'),
+    shopItemSave: document.getElementById('shop-item-save'),
+    orderHandleDialog: document.getElementById('order-handle-dialog'),
+    orderHandleEyebrow: document.getElementById('order-handle-eyebrow'),
+    orderHandleTitle: document.getElementById('order-handle-title'),
+    orderHandleSummary: document.getElementById('order-handle-summary'),
+    orderHandleForm: document.getElementById('order-handle-form'),
+    orderHandleNoteLabel: document.getElementById('order-handle-note-label'),
+    orderHandleNote: document.getElementById('order-handle-note'),
+    orderHandleNoteCount: document.getElementById('order-handle-note-count'),
+    orderHandleError: document.getElementById('order-handle-error'),
+    orderHandleSubmit: document.getElementById('order-handle-submit'),
     toast: document.getElementById('toast'),
     live: document.getElementById('live')
   };
@@ -202,6 +266,7 @@
   let toolFrame = null;
   let toastTimer = null;
   let lastSync = 0;
+  let shopOrdersReqId = 0;
 
   /* ===== Utilities ===== */
   function $(selector, root) {
@@ -358,6 +423,91 @@
     return '<div class="loading"><span class="spinner" aria-hidden="true"></span>' + esc(text) + '</div>';
   }
 
+  function isSafeImageUrl(value) {
+    return /^(https?:\/\/|data:image\/)/i.test(String(value || '').trim());
+  }
+
+  function shopIconHTML(value, size) {
+    const cls = 'shop-icon shop-icon-' + (size || 'md');
+    const raw = String(value || '').trim();
+    if (raw && isSafeImageUrl(raw)) {
+      return '<span class="' + cls + '"><img src="' + esc(raw) + '" alt=""></span>';
+    }
+    return '<span class="' + cls + '" aria-hidden="true">' + esc(raw || '🎁') + '</span>';
+  }
+
+  function fmtDateTime(iso) {
+    if (!iso) return '—';
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return '—';
+    try {
+      return new Intl.DateTimeFormat('zh-HK', {
+        year: 'numeric',
+        month: 'numeric',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      }).format(date);
+    } catch (error) {
+      return date.toLocaleString();
+    }
+  }
+
+  function getShopBalance() {
+    const b = state.shopSummary && state.shopSummary.balance ? state.shopSummary.balance : null;
+    const earned = b ? Number(b.earnedPoints) || 0 : (Number(myRankingRow() && myRankingRow().combined) || 0);
+    const spent = b ? Number(b.spentPoints) || 0 : 0;
+    const available = b ? Number(b.availablePoints) || 0 : Math.max(0, earned - spent);
+    const pendingCount = b ? Number(b.pendingCount) || 0 : 0;
+    return {
+      earnedPoints: earned,
+      spentPoints: spent,
+      availablePoints: available,
+      pendingCount: pendingCount
+    };
+  }
+
+  function shopAdminPendingCountVal() {
+    if (state.shopAdminRedemptions !== null) {
+      return Number(state.shopAdminPendingCount) || 0;
+    }
+    if (state.shopSummary && typeof state.shopSummary.adminPendingCount === 'number') {
+      return state.shopSummary.adminPendingCount;
+    }
+    return Number(state.shopAdminPendingCount) || 0;
+  }
+
+  function resetShopState() {
+    shopOrdersReqId += 1;
+    state.shopSummary = null;
+    state.shopTab = 'browse';
+    state.shopCategory = 'all';
+    state.shopQuery = '';
+    state.shopOnlyAffordable = false;
+    state.shopAdminItems = null;
+    state.shopAdminItemStatus = 'all';
+    state.shopAdminItemQuery = '';
+    state.shopAdminRedemptions = null;
+    state.shopAdminBalances = [];
+    state.shopAdminPendingCount = 0;
+    state.shopOrderStatus = 'all';
+    state.shopOrderUserId = '';
+    state.redeemingItem = null;
+    state.editingShopItemId = null;
+    state.handlingOrder = null;
+    state.shopSeeding = false;
+  }
+
+  function closeAllDialogs() {
+    [
+      els.userDialog,
+      els.confirmDialog,
+      els.redeemDialog,
+      els.shopItemDialog,
+      els.orderHandleDialog
+    ].forEach(closeDialog);
+  }
+
   /* ===== API ===== */
   async function api(path, method, body) {
     const options = {
@@ -404,9 +554,33 @@
   }
 
   async function loadWorkspaceData() {
-    const results = await Promise.all([api('/stats'), api('/platform/ranking')]);
+    const results = await Promise.all([
+      api('/stats'),
+      api('/platform/ranking'),
+      api('/platform/shop/summary').catch(function () { return null; })
+    ]);
     state.stats = results[0] || null;
     state.ranking = Array.isArray(results[1]) ? results[1] : [];
+    if (results[2]) {
+      state.shopSummary = results[2];
+      if (typeof results[2].adminPendingCount === 'number') {
+        state.shopAdminPendingCount = results[2].adminPendingCount;
+      }
+    }
+  }
+
+  async function refreshShopSummary(silent) {
+    try {
+      const summary = await api('/platform/shop/summary');
+      if (summary) {
+        state.shopSummary = summary;
+        if (typeof summary.adminPendingCount === 'number') {
+          state.shopAdminPendingCount = summary.adminPendingCount;
+        }
+      }
+    } catch (error) {
+      if (!silent) handleError(error);
+    }
   }
 
   /* ===== Toast & errors ===== */
@@ -470,7 +644,7 @@
   }
 
   function showAuth(message) {
-    [els.userDialog, els.confirmDialog].forEach(closeDialog);
+    closeAllDialogs();
     destroyToolFrame();
     state.user = null;
     state.stats = null;
@@ -478,6 +652,7 @@
     state.adminUsers = null;
     state.view = 'overview';
     state.rankTab = 'overall';
+    resetShopState();
     applySidebarTheme(null);
     els.boot.hidden = true;
     els.appRoot.hidden = true;
@@ -575,9 +750,18 @@
   /* ===== Chrome ===== */
   function navItemHTML(item) {
     const active = state.view === item.id;
+    let badge = '';
+    if (item.id === 'shop' && state.user && state.user.role === 'admin') {
+      const pending = shopAdminPendingCountVal();
+      if (pending > 0) {
+        const text = pending > 99 ? '99+' : String(pending);
+        badge = '<span class="nav-badge" aria-label="待核銷 ' + pending + ' 筆">' + esc(text) + '</span>';
+      }
+    }
     return '<button class="nav-item' + (active ? ' is-active' : '') + '" type="button" data-nav="' + item.id + '"' + (active ? ' aria-current="page"' : '') + '>' +
       '<span class="nav-icon">' + icon(item.icon, 18) + '</span>' +
       '<span class="nav-text">' + esc(item.label) + '</span>' +
+      badge +
       '</button>';
   }
 
@@ -632,6 +816,8 @@
     }
     if (state.view === 'ranking') {
       els.main.innerHTML = rankingHTML();
+    } else if (state.view === 'shop') {
+      els.main.innerHTML = shopHTML();
     } else if (state.view === 'profile') {
       els.main.innerHTML = profileHTML();
       refreshVoiceOptions();
@@ -754,6 +940,7 @@
     const shiziRecent = state.stats && Array.isArray(state.stats.recentActivity)
       ? state.stats.recentActivity.reduce(function (sum, day) { return sum + (Number(day.count) || 0); }, 0)
       : 0;
+    const balance = getShopBalance();
     return '<section class="view">' +
       '<header class="page-head">' +
         '<div>' +
@@ -768,6 +955,11 @@
         statHTML(fmtInt(Number(grammar.mastered) + Number(idiom.mastered) + Number(spell.mastered) + Number(sentence.mastered) + Number(math.mastered) + Number(gk.mastered)), '項', '已掌握', '文法／成語／句子／數學／常識按題，拆詞按詞') +
         statHTML(rank ? String(rank) : '—', '', '綜合名次', '按工具積分相加') +
         statHTML(fmtInt(recent), '次', '近七日練習', '七個工具的作答合計') +
+        '<a class="stat stat-link" href="#/shop" data-nav="shop" aria-label="前往積分商城，目前可用積分 ' + fmtInt(balance.availablePoints) + ' 分">' +
+          '<div class="stat-value">' + fmtInt(balance.availablePoints) + '<small>分</small></div>' +
+          '<div class="stat-label stat-link-label">可用積分 ' + icon('arrowRight', 13) + '</div>' +
+          '<div class="stat-hint">累計 ' + fmtInt(balance.earnedPoints) + ' · 已用 ' + fmtInt(balance.spentPoints) + '</div>' +
+        '</a>' +
       '</div>' +
       '<div class="overview-grid">' +
         '<div class="overview-main">' +
@@ -997,6 +1189,7 @@
     const math = toolStats('math') || { mastered: 0, attempts: 0 };
     const gk = toolStats('gk') || { mastered: 0, attempts: 0 };
     const rank = myRank();
+    const balance = getShopBalance();
     const joined = user.createdAt ? new Date(user.createdAt).toLocaleDateString('zh-HK') : '—';
     return '<section class="view">' +
       '<header class="page-head">' +
@@ -1025,6 +1218,8 @@
             '<div><dt>數學計算已掌握</dt><dd>' + fmtInt(math.mastered) + ' 題</dd></div>' +
             '<div><dt>常識問答已掌握</dt><dd>' + fmtInt(gk.mastered) + ' 題</dd></div>' +
             '<div><dt>綜合名次</dt><dd>' + (rank ? '第 ' + rank + ' 名' : '尚未上榜') + '</dd></div>' +
+            '<div><dt>累計積分</dt><dd>' + fmtInt(balance.earnedPoints) + ' 分</dd></div>' +
+            '<div><dt>可用積分</dt><dd>' + fmtInt(balance.availablePoints) + ' 分</dd></div>' +
           '</dl>' +
         '</section>' +
         '<section class="panel">' +
@@ -1071,6 +1266,892 @@
         '</section>' +
       '</div>' +
       '</section>';
+  }
+
+  /* ===== Shop (積分商城) ===== */
+  function shopCategories() {
+    const list = state.shopSummary && Array.isArray(state.shopSummary.categories) && state.shopSummary.categories.length
+      ? state.shopSummary.categories
+      : DEFAULT_SHOP_CATEGORIES;
+    return list;
+  }
+
+  function filteredShopItems() {
+    const items = (state.shopSummary && Array.isArray(state.shopSummary.items)) ? state.shopSummary.items : [];
+    const balance = getShopBalance();
+    const query = state.shopQuery.trim().toLowerCase();
+    return items.filter(function (item) {
+      if (state.shopCategory !== 'all' && item.category !== state.shopCategory) return false;
+      if (state.shopOnlyAffordable) {
+        const soldOut = item.stock !== null && Number(item.stock) <= 0;
+        if (soldOut || balance.availablePoints < Number(item.cost)) return false;
+      }
+      if (!query) return true;
+      const name = String(item.name || '').toLowerCase();
+      const desc = String(item.description || '').toLowerCase();
+      const cat = String(item.category || '').toLowerCase();
+      return name.indexOf(query) >= 0 || desc.indexOf(query) >= 0 || cat.indexOf(query) >= 0;
+    });
+  }
+
+  function shopStockBadgeHTML(item) {
+    if (item.stock === null || item.stock === undefined) {
+      return '<span class="shop-pill is-jade">不限量</span>';
+    }
+    const left = Number(item.stock);
+    if (left <= 0) return '<span class="shop-pill is-muted">已兌完</span>';
+    if (left <= 2) return '<span class="shop-pill is-amber">剩餘 ' + fmtInt(left) + ' 份</span>';
+    return '<span class="shop-pill">剩餘 ' + fmtInt(left) + ' 份</span>';
+  }
+
+  function shopCardHTML(item, available) {
+    const cost = Math.max(1, Number(item.cost) || 1);
+    const soldOut = item.stock !== null && item.stock !== undefined && Number(item.stock) <= 0;
+    const enough = !soldOut && available >= cost;
+    const shortBy = Math.max(0, cost - available);
+    const pct = Math.min(100, Math.round((Math.max(0, available) / cost) * 100));
+    const cardCls = 'shop-card' + (soldOut ? ' is-soldout' : (enough ? ' is-ready' : ''));
+    let statusHTML = '';
+    let progressHTML = '';
+    let btnHTML = '';
+
+    if (soldOut) {
+      statusHTML = '<span class="shop-status-text is-soldout">暫時已兌完</span>';
+      btnHTML = '<button class="btn btn-ghost" type="button" disabled>已兌完</button>';
+    } else if (enough) {
+      statusHTML = '<span class="shop-status-text is-ready">積分已足夠</span>';
+      btnHTML = '<button class="btn btn-primary" type="button" data-shop-redeem="' + esc(item.id) + '">' + icon('gift', 16) + '立即兌換</button>';
+    } else {
+      statusHTML = '<span class="shop-status-text is-short">還差 ' + fmtInt(shortBy) + ' 分</span>';
+      progressHTML = '<div class="shop-progress-wrap" aria-label="兌換進度 ' + pct + '%">' +
+        '<div class="shop-progress"><span style="width:' + pct + '%"></span></div>' +
+      '</div>';
+      btnHTML = '<button class="btn btn-ghost" type="button" disabled>積分不足</button>';
+    }
+
+    return '<article class="' + cardCls + '">' +
+      '<div class="shop-card-media">' +
+        '<div class="shop-card-media-badges">' +
+          '<span class="shop-pill">' + esc(item.category || '其他') + '</span>' +
+          shopStockBadgeHTML(item) +
+        '</div>' +
+        shopIconHTML(item.icon, 'lg') +
+      '</div>' +
+      '<div class="shop-card-body">' +
+        '<h3 class="shop-card-title">' + esc(item.name) + '</h3>' +
+        '<p class="shop-card-desc od-clamp-3">' + esc(item.description || '完成學習累積積分即可兌換這項獎勵。') + '</p>' +
+        '<div class="shop-card-cost-row">' +
+          '<span class="shop-cost"><strong>' + fmtInt(cost) + '</strong><span>分</span></span>' +
+          statusHTML +
+        '</div>' +
+        progressHTML +
+        '<div class="shop-card-foot">' + btnHTML + '</div>' +
+      '</div>' +
+    '</article>';
+  }
+
+  function shopBrowseBodyHTML() {
+    const allItems = (state.shopSummary && Array.isArray(state.shopSummary.items)) ? state.shopSummary.items : [];
+    const balance = getShopBalance();
+    const isAdmin = state.user && state.user.role === 'admin';
+    if (!allItems.length) {
+      if (isAdmin) {
+        return '<div class="panel">' +
+          emptyHTML('尚未上架任何獎勵商品', '家長可以先新增商品，或一鍵載入 6 個預設範例商品開始使用。') +
+          '<div class="shop-empty-actions">' +
+            '<button class="btn btn-primary" type="button" data-shop-tab="manage">' + icon('plus', 16) + '前往商品管理</button>' +
+            '<button class="btn btn-ghost" type="button" data-shop-seed>一鍵載入範例商品</button>' +
+          '</div>' +
+        '</div>';
+      }
+      return '<div class="panel">' + emptyHTML('還沒有獎勵商品', '家長還未上架獎勵商品，努力學習先累積積分吧！') + '</div>';
+    }
+    const items = filteredShopItems();
+    if (!items.length) {
+      return '<div class="panel">' +
+        emptyHTML('沒有符合條件的商品', '試試切換分類、清除搜尋文字，或關閉「只看目前可兌換」。') +
+        '<div class="shop-empty-actions">' +
+          '<button class="btn btn-ghost" type="button" data-shop-clear-filter>清除篩選</button>' +
+        '</div>' +
+      '</div>';
+    }
+    return '<div class="shop-grid">' + items.map(function (item) {
+      return shopCardHTML(item, balance.availablePoints);
+    }).join('') + '</div>';
+  }
+
+  function shopBrowseHTML() {
+    const cats = ['all'].concat(shopCategories());
+    const chips = cats.map(function (cat) {
+      const label = cat === 'all' ? '全部' : cat;
+      const active = state.shopCategory === cat;
+      return '<button class="shop-chip' + (active ? ' is-active' : '') + '" type="button" data-shop-cat="' + esc(cat) + '" aria-pressed="' + active + '">' + esc(label) + '</button>';
+    }).join('');
+    return '<div class="shop-toolbar">' +
+      '<div class="shop-cats" role="group" aria-label="商品分類">' + chips + '</div>' +
+      '<div class="shop-filters-row">' +
+        '<label class="search-field">' + icon('search', 16) + '<span class="sr-only">搜尋商品</span><input id="shop-search" type="search" placeholder="搜尋獎勵名稱或說明" value="' + esc(state.shopQuery) + '"></label>' +
+        '<button class="shop-toggle' + (state.shopOnlyAffordable ? ' is-active' : '') + '" type="button" data-shop-affordable-toggle aria-pressed="' + state.shopOnlyAffordable + '">' +
+          '<span class="shop-toggle-dot" aria-hidden="true">' + (state.shopOnlyAffordable ? '✓' : '') + '</span>' +
+          '<span>只看目前可兌換</span>' +
+        '</button>' +
+      '</div>' +
+    '</div>' +
+    '<div id="shop-browse-results">' + shopBrowseBodyHTML() + '</div>';
+  }
+
+  function updateShopBrowseResults() {
+    const box = $('#shop-browse-results');
+    if (box) box.innerHTML = shopBrowseBodyHTML();
+  }
+
+  function redemptionStatusInfo(status) {
+    if (status === 'fulfilled') return { label: '已兌現', cls: 'is-jade' };
+    if (status === 'cancelled') return { label: '已取消退回', cls: 'is-muted' };
+    return { label: '待家長兌現', cls: 'is-amber' };
+  }
+
+  function shopMineHTML() {
+    const rows = (state.shopSummary && Array.isArray(state.shopSummary.myRedemptions)) ? state.shopSummary.myRedemptions : [];
+    if (!rows.length) {
+      return '<section class="panel">' +
+        emptyHTML('還沒有兌換紀錄', '在「兌換櫥窗」挑選喜歡的獎勵，兌換紀錄會顯示在這裡。') +
+        '<div class="shop-empty-actions"><button class="btn btn-primary" type="button" data-shop-tab="browse">去逛兌換櫥窗</button></div>' +
+      '</section>';
+    }
+    const list = rows.map(function (row) {
+      const info = redemptionStatusInfo(row.status);
+      const isPending = row.status === 'pending';
+      const isCancelled = row.status === 'cancelled';
+      const noteLines = [];
+      if (row.note) {
+        noteLines.push('<p class="shop-note-line">備註：' + esc(row.note) + '</p>');
+      }
+      if (row.handleNote) {
+        noteLines.push('<p class="shop-note-line ' + (isCancelled ? 'is-cancelled' : 'is-handle') + '">' +
+          (isCancelled ? '取消說明：' : '家長核銷：') + esc(row.handleNote) +
+          (row.handledAt ? ' · ' + esc(fmtDateTime(row.handledAt)) : '') +
+        '</p>');
+      } else if (row.handledAt) {
+        noteLines.push('<p class="shop-note-line ' + (isCancelled ? 'is-cancelled' : 'is-handle') + '">' +
+          (isCancelled ? '取消於 ' : '兌現於 ') + esc(fmtDateTime(row.handledAt)) +
+        '</p>');
+      }
+      return '<article class="shop-record is-' + esc(row.status || 'pending') + '">' +
+        shopIconHTML(row.itemIcon, 'md') +
+        '<div class="shop-record-main">' +
+          '<div class="shop-record-head">' +
+            '<h3 class="shop-record-title">' + esc(row.itemName || '獎勵商品') + '</h3>' +
+            '<span class="shop-pill ' + info.cls + '">' + esc(info.label) + '</span>' +
+          '</div>' +
+          '<div class="shop-record-meta">' +
+            '<span>' + esc(row.itemCategory || '其他') + '</span>' +
+            '<span>' + esc(fmtDateTime(row.createdAt)) + '</span>' +
+          '</div>' +
+          (noteLines.length ? '<div class="shop-record-notes">' + noteLines.join('') + '</div>' : '') +
+        '</div>' +
+        '<div class="shop-record-side">' +
+          '<span class="shop-record-cost' + (isCancelled ? ' is-refunded' : '') + '">-' + fmtInt(row.cost) + ' 分</span>' +
+          (isPending ? '<button class="btn btn-ghost is-danger" type="button" data-shop-cancel-mine="' + esc(row.id) + '">取消申請</button>' : '') +
+        '</div>' +
+      '</article>';
+    }).join('');
+    return '<div class="shop-records">' + list + '</div>';
+  }
+
+  function filteredShopAdminItems() {
+    const items = state.shopAdminItems || [];
+    const query = state.shopAdminItemQuery.trim().toLowerCase();
+    return items.filter(function (item) {
+      if (state.shopAdminItemStatus === 'enabled' && !item.enabled) return false;
+      if (state.shopAdminItemStatus === 'disabled' && item.enabled) return false;
+      if (!query) return true;
+      return String(item.name || '').toLowerCase().indexOf(query) >= 0 ||
+        String(item.category || '').toLowerCase().indexOf(query) >= 0 ||
+        String(item.description || '').toLowerCase().indexOf(query) >= 0;
+    });
+  }
+
+  function shopAdminItemRowHTML(item) {
+    const stockText = (item.stock === null || item.stock === undefined)
+      ? '不限量'
+      : (Number(item.stock) <= 0 ? '已兌完（0）' : '剩 ' + fmtInt(item.stock) + ' 份');
+    return '<article class="shop-admin-row' + (item.enabled ? '' : ' is-disabled') + '">' +
+      '<div class="shop-admin-main">' +
+        shopIconHTML(item.icon, 'md') +
+        '<div class="shop-admin-info">' +
+          '<div class="shop-admin-title">' +
+            '<span>' + esc(item.name) + '</span>' +
+            '<span class="shop-pill">' + esc(item.category || '其他') + '</span>' +
+            '<span class="shop-pill ' + (item.enabled ? 'is-jade' : 'is-muted') + '">' + (item.enabled ? '上架中' : '已下架') + '</span>' +
+          '</div>' +
+          (item.description ? '<p class="shop-admin-desc od-truncate">' + esc(item.description) + '</p>' : '') +
+        '</div>' +
+      '</div>' +
+      '<div class="shop-admin-stats">' +
+        '<span><strong>' + fmtInt(item.cost) + '</strong> 分</span>' +
+        '<span>庫存 <strong>' + esc(stockText) + '</strong></span>' +
+        '<span>已兌換 <strong>' + fmtInt(item.redeemedCount || 0) + '</strong> 次</span>' +
+        '<span>排序 <strong>' + fmtInt(item.sortOrder || 0) + '</strong></span>' +
+      '</div>' +
+      '<div class="shop-admin-actions">' +
+        '<button class="btn btn-ghost" type="button" data-shop-toggle-item="' + esc(item.id) + '">' + (item.enabled ? '下架' : '上架') + '</button>' +
+        '<button class="btn btn-ghost" type="button" data-shop-edit-item="' + esc(item.id) + '">' + icon('edit', 15) + '編輯</button>' +
+        '<button class="btn btn-ghost is-danger" type="button" data-shop-delete-item="' + esc(item.id) + '">' + icon('trash', 15) + '刪除</button>' +
+      '</div>' +
+    '</article>';
+  }
+
+  function shopAdminItemsBodyHTML() {
+    if (state.shopAdminItems === null) return loadingHTML('正在讀取商品…');
+    if (!state.shopAdminItems.length) {
+      return emptyHTML('還沒有建立任何商品', '點擊「新增商品」自訂獎勵，或使用「載入範例商品」快速開始。') +
+        '<div class="shop-empty-actions">' +
+          '<button class="btn btn-primary" type="button" data-shop-add-item>' + icon('plus', 16) + '新增商品</button>' +
+          '<button class="btn btn-ghost" type="button" data-shop-seed>載入範例商品</button>' +
+        '</div>';
+    }
+    const items = filteredShopAdminItems();
+    if (!items.length) return emptyHTML('沒有符合條件的商品', '試試清除搜尋文字或切換狀態篩選。');
+    return '<div class="shop-admin-list">' + items.map(shopAdminItemRowHTML).join('') + '</div>';
+  }
+
+  function updateShopAdminItemsResults() {
+    if (state.shopAdminItems === null) return;
+    const list = $('#shop-admin-items-list');
+    const count = $('#shop-admin-items-count');
+    const items = filteredShopAdminItems();
+    if (count) count.textContent = '共 ' + items.length + ' 項';
+    if (list) list.innerHTML = shopAdminItemsBodyHTML();
+  }
+
+  function shopManageHTML() {
+    if (!state.user || state.user.role !== 'admin') {
+      return emptyHTML('沒有權限', '只有管理員可以管理商品。');
+    }
+    const loading = state.shopAdminItems === null;
+    const count = loading ? '讀取中' : ('共 ' + filteredShopAdminItems().length + ' 項');
+    const statusOpts = [
+      ['all', '全部狀態'],
+      ['enabled', '上架中'],
+      ['disabled', '已下架']
+    ].map(function (opt) {
+      return '<option value="' + opt[0] + '"' + (state.shopAdminItemStatus === opt[0] ? ' selected' : '') + '>' + opt[1] + '</option>';
+    }).join('');
+    return '<section class="panel">' +
+      '<div class="admin-toolbar">' +
+        '<button class="btn btn-primary" type="button" data-shop-add-item>' + icon('plus', 16) + '新增商品</button>' +
+        '<button class="btn btn-ghost" type="button" data-shop-seed>載入範例商品</button>' +
+        '<label class="select-field"><span class="sr-only">商品狀態篩選</span><select id="shop-admin-status">' + statusOpts + '</select></label>' +
+        '<label class="search-field">' + icon('search', 16) + '<span class="sr-only">搜尋商品</span><input id="shop-admin-search" type="search" placeholder="搜尋商品名稱或分類" value="' + esc(state.shopAdminItemQuery) + '"></label>' +
+        '<span class="panel-meta" id="shop-admin-items-count">' + esc(count) + '</span>' +
+      '</div>' +
+      '<div id="shop-admin-items-list">' + shopAdminItemsBodyHTML() + '</div>' +
+    '</section>';
+  }
+
+  function shopOrdersHTML() {
+    if (!state.user || state.user.role !== 'admin') {
+      return emptyHTML('沒有權限', '只有管理員可以核銷兌換訂單。');
+    }
+    const loading = state.shopAdminRedemptions === null;
+    const balances = Array.isArray(state.shopAdminBalances) ? state.shopAdminBalances : [];
+    const memberCards = balances.length
+      ? '<div class="shop-member-grid">' + balances.map(function (member) {
+        const selected = String(state.shopOrderUserId) === String(member.id);
+        const pending = Number(member.pendingCount) || 0;
+        return '<button class="shop-member-card' + (selected ? ' is-selected' : '') + '" type="button" data-shop-filter-user="' + esc(member.id) + '" aria-pressed="' + selected + '">' +
+          '<div class="shop-member-top">' +
+            avatarHTML(member, 'sm') +
+            '<div class="shop-member-name">' +
+              '<strong>' + esc(member.nickname || member.username) + '</strong>' +
+              '<span>@' + esc(member.username) + ' · ' + roleLabel(member.role) + '</span>' +
+            '</div>' +
+            (pending > 0 ? '<span class="shop-pill is-amber">待 ' + fmtInt(pending) + '</span>' : '') +
+          '</div>' +
+          '<div class="shop-member-nums">' +
+            '<span>可用 <strong>' + fmtInt(member.availablePoints) + '</strong> 分</span>' +
+            '<span>累計 ' + fmtInt(member.earnedPoints) + ' · 已用 ' + fmtInt(member.spentPoints) + '</span>' +
+          '</div>' +
+        '</button>';
+      }).join('') + '</div>'
+      : '';
+
+    const statusChips = [
+      ['all', '全部'],
+      ['pending', '待核銷'],
+      ['fulfilled', '已兌現'],
+      ['cancelled', '已取消']
+    ].map(function (opt) {
+      const active = state.shopOrderStatus === opt[0];
+      const badge = opt[0] === 'pending' && shopAdminPendingCountVal() > 0
+        ? ' <span class="tab-badge is-alert">' + esc(String(shopAdminPendingCountVal())) + '</span>'
+        : '';
+      return '<button class="shop-chip' + (active ? ' is-active' : '') + '" type="button" data-shop-order-status="' + opt[0] + '" aria-pressed="' + active + '">' + opt[1] + badge + '</button>';
+    }).join('');
+
+    const userOptions = '<option value="">全部成員</option>' + balances.map(function (member) {
+      const selected = String(state.shopOrderUserId) === String(member.id) ? ' selected' : '';
+      return '<option value="' + esc(member.id) + '"' + selected + '>' + esc(member.nickname || member.username) + '（@' + esc(member.username) + '）</option>';
+    }).join('');
+
+    let ordersBody = '';
+    if (loading) {
+      ordersBody = loadingHTML('正在讀取兌換申請…');
+    } else {
+      const rows = (state.shopAdminRedemptions || []).slice().sort(function (a, b) {
+        const rank = function (s) { return s === 'pending' ? 0 : s === 'fulfilled' ? 1 : 2; };
+        const diff = rank(a.status) - rank(b.status);
+        if (diff !== 0) return diff;
+        return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+      });
+      if (!rows.length) {
+        ordersBody = emptyHTML('沒有符合條件的兌換申請', '切換狀態或成員篩選條件試試。');
+      } else {
+        ordersBody = '<div class="shop-order-list">' + rows.map(function (order) {
+          const info = redemptionStatusInfo(order.status);
+          const isPending = order.status === 'pending';
+          const isCancelled = order.status === 'cancelled';
+          const member = order.user || { username: '未知成員', nickname: '未知成員' };
+          const notes = [];
+          if (order.note) notes.push('<p class="shop-note-line">小朋友備註：' + esc(order.note) + '</p>');
+          if (order.handleNote) {
+            notes.push('<p class="shop-note-line ' + (isCancelled ? 'is-cancelled' : 'is-handle') + '">' +
+              (isCancelled ? '取消原因：' : '核銷備註：') + esc(order.handleNote) +
+              (order.handledAt ? ' · ' + esc(fmtDateTime(order.handledAt)) : '') +
+            '</p>');
+          } else if (order.handledAt) {
+            notes.push('<p class="shop-note-line ' + (isCancelled ? 'is-cancelled' : 'is-handle') + '">' +
+              (isCancelled ? '已於 ' : '已於 ') + esc(fmtDateTime(order.handledAt)) + (isCancelled ? ' 取消並退回' : ' 核銷兌現') +
+            '</p>');
+          }
+          return '<article class="shop-record is-' + esc(order.status || 'pending') + '">' +
+            shopIconHTML(order.itemIcon, 'md') +
+            '<div class="shop-record-main">' +
+              '<div class="shop-record-head">' +
+                '<h3 class="shop-record-title">' + esc(order.itemName || '獎勵商品') + '</h3>' +
+                '<span class="shop-pill ' + info.cls + '">' + esc(info.label) + '</span>' +
+              '</div>' +
+              '<div class="shop-record-meta">' +
+                '<span class="shop-order-user">' + avatarHTML(member, 'xs') + esc(member.nickname || member.username) + '</span>' +
+                '<span>' + esc(order.itemCategory || '其他') + '</span>' +
+                '<span>' + esc(fmtDateTime(order.createdAt)) + '</span>' +
+              '</div>' +
+              (notes.length ? '<div class="shop-record-notes">' + notes.join('') + '</div>' : '') +
+            '</div>' +
+            '<div class="shop-record-side">' +
+              '<span class="shop-record-cost' + (isCancelled ? ' is-refunded' : '') + '">-' + fmtInt(order.cost) + ' 分</span>' +
+              (isPending
+                ? '<div class="shop-order-actions">' +
+                    '<button class="btn btn-primary" type="button" data-shop-order-fulfill="' + esc(order.id) + '">' + icon('check', 15) + '標記已兌現</button>' +
+                    '<button class="btn btn-ghost is-danger" type="button" data-shop-order-cancel="' + esc(order.id) + '">取消並退回</button>' +
+                  '</div>'
+                : '') +
+            '</div>' +
+          '</article>';
+        }).join('') + '</div>';
+      }
+    }
+
+    return (memberCards ? '<section class="panel"><div class="panel-head"><h2 class="panel-title">成員積分概況</h2><span class="panel-meta">' + (state.shopOrderUserId ? '已篩選單一成員（再點一次清除）' : '點擊卡片快速篩選訂單') + '</span></div>' + memberCards + '</section>' : '') +
+      '<section class="panel">' +
+        '<div class="admin-toolbar">' +
+          '<div class="shop-cats" role="group" aria-label="訂單狀態">' + statusChips + '</div>' +
+          '<label class="select-field"><span class="sr-only">成員篩選</span><select id="shop-order-user">' + userOptions + '</select></label>' +
+          '<span class="panel-meta">' + (loading ? '讀取中' : ('共 ' + (state.shopAdminRedemptions || []).length + ' 筆')) + '</span>' +
+        '</div>' +
+        ordersBody +
+      '</section>';
+  }
+
+  function shopHTML() {
+    const balance = getShopBalance();
+    const isAdmin = state.user && state.user.role === 'admin';
+    if (!isAdmin && (state.shopTab === 'manage' || state.shopTab === 'orders')) {
+      state.shopTab = 'browse';
+    }
+    const tab = state.shopTab;
+    const adminPending = shopAdminPendingCountVal();
+
+    const tabs = [
+      '<button class="tab' + (tab === 'browse' ? ' is-active' : '') + '" type="button" role="tab" aria-selected="' + (tab === 'browse') + '" data-shop-tab="browse">兌換櫥窗</button>',
+      '<button class="tab' + (tab === 'mine' ? ' is-active' : '') + '" type="button" role="tab" aria-selected="' + (tab === 'mine') + '" data-shop-tab="mine">我的兌換' + (balance.pendingCount > 0 ? '<span class="tab-badge">' + fmtInt(balance.pendingCount) + '</span>' : '') + '</button>'
+    ];
+    if (isAdmin) {
+      tabs.push('<button class="tab' + (tab === 'manage' ? ' is-active' : '') + '" type="button" role="tab" aria-selected="' + (tab === 'manage') + '" data-shop-tab="manage">商品管理</button>');
+      tabs.push('<button class="tab' + (tab === 'orders' ? ' is-active' : '') + '" type="button" role="tab" aria-selected="' + (tab === 'orders') + '" data-shop-tab="orders">兌換核銷' + (adminPending > 0 ? '<span class="tab-badge is-alert">' + fmtInt(adminPending) + '</span>' : '') + '</button>');
+    }
+
+    let body = '';
+    if (tab === 'mine') body = shopMineHTML();
+    else if (tab === 'manage') body = shopManageHTML();
+    else if (tab === 'orders') body = shopOrdersHTML();
+    else body = shopBrowseHTML();
+
+    return '<section class="view shop-view">' +
+      '<header class="page-head">' +
+        '<div>' +
+          '<p class="eyebrow">獎勵兌換</p>' +
+          '<h1 class="page-title">積分商城</h1>' +
+          '<p class="page-sub">用學習累積的可用積分兌換獎勵；所有兌換紀錄都會保存，家長核銷後即完成兌現。</p>' +
+        '</div>' +
+        '<div class="page-actions">' +
+          (isAdmin && tab === 'manage' ? '<button class="btn btn-primary" type="button" data-shop-add-item>' + icon('plus', 16) + '新增商品</button>' : '') +
+          '<button class="btn btn-ghost" type="button" data-reload>' + icon('refresh', 16) + '更新數據</button>' +
+        '</div>' +
+      '</header>' +
+      '<section class="shop-wallet" aria-label="積分錢包">' +
+        '<div class="shop-wallet-main">' +
+          '<span class="shop-wallet-icon" aria-hidden="true">' + icon('coins', 28) + '</span>' +
+          '<div>' +
+            '<div class="shop-wallet-label">目前可用積分</div>' +
+            '<div class="shop-wallet-value">' + fmtInt(balance.availablePoints) + '<small>分</small></div>' +
+            '<p class="shop-wallet-note">兌換只扣可用積分，不影響學習進度與綜合排名。</p>' +
+          '</div>' +
+        '</div>' +
+        '<div class="shop-wallet-stats">' +
+          '<div class="shop-wallet-stat"><span>累計學習積分</span><strong>' + fmtInt(balance.earnedPoints) + '</strong></div>' +
+          '<div class="shop-wallet-stat"><span>已消費積分</span><strong>' + fmtInt(balance.spentPoints) + '</strong></div>' +
+          '<div class="shop-wallet-stat' + (balance.pendingCount > 0 ? ' is-pending' : '') + '"><span>待家長兌現</span><strong>' + fmtInt(balance.pendingCount) + ' 筆</strong></div>' +
+        '</div>' +
+      '</section>' +
+      '<div class="tabs shop-tabs" role="tablist" aria-label="積分商城分頁">' + tabs.join('') + '</div>' +
+      body +
+    '</section>';
+  }
+
+  async function ensureShopData(force) {
+    if (!state.user) return;
+    if (force || state.shopSummary === null) {
+      await refreshShopSummary(true);
+    }
+    if (state.user && state.view === 'shop') {
+      if (state.user.role === 'admin' && (state.shopTab === 'manage' || state.shopTab === 'orders')) {
+        await ensureShopAdminData(force);
+      } else {
+        renderNav();
+        renderMain();
+      }
+    }
+  }
+
+  async function ensureShopAdminData(force) {
+    if (!state.user || state.user.role !== 'admin') return;
+    const needItems = force || state.shopAdminItems === null;
+    const needOrders = force || state.shopAdminRedemptions === null || state.shopTab === 'orders';
+    const tasks = [];
+    if (needItems) {
+      tasks.push(
+        api('/platform/shop/admin/items').then(function (items) {
+          state.shopAdminItems = Array.isArray(items) ? items : [];
+        }).catch(function (error) {
+          state.shopAdminItems = [];
+          handleError(error);
+        })
+      );
+    }
+    if (needOrders) {
+      tasks.push(loadShopAdminRedemptions());
+    }
+    if (tasks.length) await Promise.all(tasks);
+    if (state.user && state.view === 'shop') {
+      renderNav();
+      renderMain();
+    }
+  }
+
+  async function loadShopAdminRedemptions() {
+    if (!state.user || state.user.role !== 'admin') return false;
+    const reqId = ++shopOrdersReqId;
+    const params = [];
+    params.push('status=' + encodeURIComponent(state.shopOrderStatus || 'all'));
+    if (state.shopOrderUserId) {
+      params.push('userId=' + encodeURIComponent(state.shopOrderUserId));
+    }
+    try {
+      const data = await api('/platform/shop/admin/redemptions?' + params.join('&'));
+      if (reqId !== shopOrdersReqId) return false;
+      state.shopAdminRedemptions = data && Array.isArray(data.redemptions) ? data.redemptions : [];
+      state.shopAdminBalances = data && Array.isArray(data.balances) ? data.balances : [];
+      state.shopAdminPendingCount = data && typeof data.pendingCount === 'number' ? data.pendingCount : 0;
+      return true;
+    } catch (error) {
+      if (reqId !== shopOrdersReqId) return false;
+      state.shopAdminRedemptions = [];
+      handleError(error);
+      return true;
+    }
+  }
+
+  /* ===== Shop dialogs & actions ===== */
+  function openRedeemDialog(itemId) {
+    const items = (state.shopSummary && Array.isArray(state.shopSummary.items)) ? state.shopSummary.items : [];
+    const item = items.find(function (entry) { return String(entry.id) === String(itemId); });
+    if (!item) return;
+    const balance = getShopBalance();
+    const cost = Number(item.cost) || 0;
+    if (item.stock !== null && Number(item.stock) <= 0) {
+      toast('此商品已兌完');
+      return;
+    }
+    if (balance.availablePoints < cost) {
+      toast('目前可用積分不足');
+      return;
+    }
+    state.redeemingItem = item;
+    els.redeemSummary.innerHTML = '<div class="redeem-summary-card">' +
+      shopIconHTML(item.icon, 'md') +
+      '<div class="redeem-summary-info">' +
+        '<strong>' + esc(item.name) + '</strong>' +
+        '<p><span class="shop-pill">' + esc(item.category || '其他') + '</span> ' + esc(item.description || '') + '</p>' +
+      '</div>' +
+    '</div>';
+    const remaining = balance.availablePoints - cost;
+    els.redeemBreakdown.innerHTML =
+      '<div class="redeem-breakdown-row"><span>目前可用積分</span><strong>' + fmtInt(balance.availablePoints) + ' 分</strong></div>' +
+      '<div class="redeem-breakdown-row is-cost"><span>本次所需積分</span><strong>-' + fmtInt(cost) + ' 分</strong></div>' +
+      '<div class="redeem-breakdown-row is-total"><span>兌換後剩餘</span><strong>' + fmtInt(remaining) + ' 分</strong></div>';
+    els.redeemNote.value = '';
+    els.redeemNoteCount.textContent = '0 / 120';
+    els.redeemError.hidden = true;
+    els.redeemError.textContent = '';
+    if (!els.redeemDialog.open) els.redeemDialog.showModal();
+    window.setTimeout(function () { els.redeemNote.focus(); }, 30);
+  }
+
+  async function submitRedeem() {
+    const item = state.redeemingItem;
+    if (!item) return;
+    const note = els.redeemNote.value.trim();
+    els.redeemError.hidden = true;
+    setButtonBusy(els.redeemSubmit, true, '兌換中…');
+    try {
+      await api('/platform/shop/redeem', 'POST', { itemId: item.id, note: note });
+      closeDialog(els.redeemDialog);
+      await refreshShopSummary(true);
+      if (state.user && state.user.role === 'admin') {
+        state.shopAdminItems = null;
+        state.shopAdminRedemptions = null;
+        if (state.shopTab === 'manage' || state.shopTab === 'orders') {
+          await ensureShopAdminData(true);
+        }
+      }
+      renderAll();
+      toast('兌換成功！請通知家長核銷兌現');
+    } catch (error) {
+      if (error && error.status === 401) {
+        closeDialog(els.redeemDialog);
+        handleError(error);
+      } else {
+        els.redeemError.textContent = (error && error.message) || '兌換失敗，請再試一次';
+        els.redeemError.hidden = false;
+      }
+    } finally {
+      setButtonBusy(els.redeemSubmit, false, '確認兌換');
+    }
+  }
+
+  function cancelMyRedemption(id) {
+    const rows = (state.shopSummary && Array.isArray(state.shopSummary.myRedemptions)) ? state.shopSummary.myRedemptions : [];
+    const row = rows.find(function (entry) { return String(entry.id) === String(id); });
+    if (!row) return;
+    askConfirm({
+      title: '取消兌換申請？',
+      message: '取消「' + (row.itemName || '此獎勵') + '」後，' + fmtInt(row.cost) + ' 分會即時退回你的可用積分。',
+      label: '取消申請',
+      danger: true,
+      action: async function () {
+        await api('/platform/shop/redemptions/' + encodeURIComponent(id) + '/cancel', 'POST', { handleNote: '自行取消申請' });
+        await refreshShopSummary(true);
+        if (state.user && state.user.role === 'admin') {
+          state.shopAdminItems = null;
+          state.shopAdminRedemptions = null;
+        }
+        renderAll();
+        toast('已取消申請並退回積分');
+      }
+    });
+  }
+
+  function renderShopIconPicks() {
+    if (!els.shopIconPicks) return;
+    els.shopIconPicks.innerHTML = SHOP_ICON_PICKS.map(function (emoji) {
+      return '<button class="avatar-pick" type="button" data-shop-icon-pick="' + esc(emoji) + '" aria-label="選擇圖示 ' + esc(emoji) + '">' + esc(emoji) + '</button>';
+    }).join('');
+  }
+
+  function updateShopItemIconPreview() {
+    if (!els.shopItemIconPreview) return;
+    els.shopItemIconPreview.innerHTML = shopIconHTML(els.shopItemIcon.value.trim(), 'md');
+  }
+
+  function openShopItemDialog(itemId) {
+    if (!state.user || state.user.role !== 'admin') return;
+    const isEdit = Boolean(itemId);
+    const item = isEdit
+      ? (state.shopAdminItems || []).find(function (entry) { return String(entry.id) === String(itemId); })
+      : null;
+    if (isEdit && !item) return;
+
+    state.editingShopItemId = isEdit ? item.id : null;
+    els.shopItemDialogTitle.textContent = isEdit ? '編輯商品' : '新增商品';
+    els.shopItemName.value = item ? (item.name || '') : '';
+    els.shopItemIcon.value = item ? (item.icon || '🎁') : '🎁';
+    els.shopItemCategory.value = item ? (item.category || '特權') : '特權';
+    els.shopItemCost.value = item ? String(item.cost || '') : '';
+    els.shopItemStock.value = (item && item.stock !== null && item.stock !== undefined) ? String(item.stock) : '';
+    els.shopItemSort.value = item ? String(item.sortOrder || 0) : '0';
+    els.shopItemDesc.value = item ? (item.description || '') : '';
+    els.shopItemDescCount.textContent = String(els.shopItemDesc.value.length) + ' / 200';
+    els.shopItemEnabled.checked = item ? Boolean(item.enabled) : true;
+    els.shopItemNameError.hidden = true;
+    els.shopItemError.hidden = true;
+    els.shopItemName.removeAttribute('aria-invalid');
+    renderShopIconPicks();
+    updateShopItemIconPreview();
+    if (!els.shopItemDialog.open) els.shopItemDialog.showModal();
+    window.setTimeout(function () { els.shopItemName.focus(); }, 30);
+  }
+
+  async function saveShopItem() {
+    if (!state.user || state.user.role !== 'admin') return;
+    const name = els.shopItemName.value.trim();
+    const iconVal = els.shopItemIcon.value.trim() || '🎁';
+    const category = els.shopItemCategory.value;
+    const costRaw = els.shopItemCost.value.trim();
+    const stockRaw = els.shopItemStock.value.trim();
+    const sortRaw = els.shopItemSort.value.trim();
+    const description = els.shopItemDesc.value.trim();
+    const enabled = Boolean(els.shopItemEnabled.checked);
+
+    els.shopItemNameError.hidden = true;
+    els.shopItemError.hidden = true;
+    els.shopItemName.removeAttribute('aria-invalid');
+
+    if (!name) {
+      els.shopItemNameError.textContent = '請填寫商品名稱';
+      els.shopItemNameError.hidden = false;
+      els.shopItemName.setAttribute('aria-invalid', 'true');
+      els.shopItemName.focus();
+      return;
+    }
+    if (name.length > 40) {
+      els.shopItemNameError.textContent = '商品名稱最多 40 個字';
+      els.shopItemNameError.hidden = false;
+      els.shopItemName.setAttribute('aria-invalid', 'true');
+      els.shopItemName.focus();
+      return;
+    }
+
+    const cost = Number(costRaw);
+    if (!costRaw || !Number.isInteger(cost) || cost < 1) {
+      els.shopItemError.textContent = '所需積分必須為大於 0 的整數';
+      els.shopItemError.hidden = false;
+      els.shopItemCost.focus();
+      return;
+    }
+
+    let stock = null;
+    if (stockRaw !== '') {
+      const parsedStock = Number(stockRaw);
+      if (!Number.isInteger(parsedStock) || parsedStock < 0) {
+        els.shopItemError.textContent = '庫存數量必須為 0 或正整數（留空表示不限量）';
+        els.shopItemError.hidden = false;
+        els.shopItemStock.focus();
+        return;
+      }
+      stock = parsedStock;
+    }
+
+    const sortOrder = sortRaw === '' ? 0 : Number(sortRaw);
+    if (!Number.isInteger(sortOrder)) {
+      els.shopItemError.textContent = '排序權重必須為整數';
+      els.shopItemError.hidden = false;
+      els.shopItemSort.focus();
+      return;
+    }
+
+    const payload = {
+      name: name,
+      icon: iconVal,
+      category: category,
+      description: description,
+      cost: cost,
+      stock: stock,
+      enabled: enabled,
+      sortOrder: sortOrder
+    };
+
+    const editingId = state.editingShopItemId;
+    setButtonBusy(els.shopItemSave, true, '保存中…');
+    try {
+      if (editingId) {
+        await api('/platform/shop/admin/items/' + encodeURIComponent(editingId), 'PUT', payload);
+      } else {
+        await api('/platform/shop/admin/items', 'POST', payload);
+      }
+      closeDialog(els.shopItemDialog);
+      await Promise.all([
+        refreshShopSummary(true),
+        api('/platform/shop/admin/items').then(function (items) {
+          state.shopAdminItems = Array.isArray(items) ? items : [];
+        })
+      ]);
+      renderAll();
+      toast(editingId ? '已更新商品' : '已新增商品');
+    } catch (error) {
+      if (error && error.status === 401) {
+        closeDialog(els.shopItemDialog);
+        handleError(error);
+      } else {
+        els.shopItemError.textContent = (error && error.message) || '保存失敗，請再試一次';
+        els.shopItemError.hidden = false;
+      }
+    } finally {
+      setButtonBusy(els.shopItemSave, false, '保存商品');
+    }
+  }
+
+  async function toggleShopItemEnabled(id, button) {
+    const item = (state.shopAdminItems || []).find(function (entry) { return String(entry.id) === String(id); });
+    if (!item) return;
+    const prevLabel = item.enabled ? '下架' : '上架';
+    const nextEnabled = !item.enabled;
+    setButtonBusy(button, true, '處理中…');
+    try {
+      await api('/platform/shop/admin/items/' + encodeURIComponent(id), 'PUT', { enabled: nextEnabled });
+      await Promise.all([
+        refreshShopSummary(true),
+        api('/platform/shop/admin/items').then(function (items) {
+          state.shopAdminItems = Array.isArray(items) ? items : [];
+        })
+      ]);
+      renderAll();
+      toast(nextEnabled ? '商品已上架' : '商品已下架');
+    } catch (error) {
+      handleError(error);
+    } finally {
+      if (button && document.body.contains(button)) {
+        setButtonBusy(button, false, prevLabel);
+      }
+    }
+  }
+
+  function deleteShopItem(id) {
+    const item = (state.shopAdminItems || []).find(function (entry) { return String(entry.id) === String(id); });
+    if (!item) return;
+    askConfirm({
+      title: '刪除商品？',
+      message: '確定要刪除「' + item.name + '」嗎？過往的兌換紀錄快照會保留不受影響。',
+      label: '刪除商品',
+      danger: true,
+      action: async function () {
+        await api('/platform/shop/admin/items/' + encodeURIComponent(id), 'DELETE');
+        await Promise.all([
+          refreshShopSummary(true),
+          api('/platform/shop/admin/items').then(function (items) {
+            state.shopAdminItems = Array.isArray(items) ? items : [];
+          })
+        ]);
+        renderAll();
+        toast('已刪除商品');
+      }
+    });
+  }
+
+  async function seedShopItems(button) {
+    if (state.shopSeeding) return;
+    state.shopSeeding = true;
+    if (button) setButtonBusy(button, true, '載入中…');
+    try {
+      const result = await api('/platform/shop/admin/items/seed', 'POST');
+      const added = result && typeof result.added === 'number' ? result.added : 0;
+      await Promise.all([
+        refreshShopSummary(true),
+        api('/platform/shop/admin/items').then(function (items) {
+          state.shopAdminItems = Array.isArray(items) ? items : [];
+        })
+      ]);
+      renderAll();
+      toast(added > 0 ? ('已載入 ' + added + ' 個範例商品') : '範例商品已存在，未新增重複項目');
+    } catch (error) {
+      handleError(error);
+    } finally {
+      state.shopSeeding = false;
+      if (button && document.body.contains(button)) {
+        setButtonBusy(button, false);
+      }
+    }
+  }
+
+  function openOrderHandleDialog(orderId, mode) {
+    const order = (state.shopAdminRedemptions || []).find(function (entry) { return String(entry.id) === String(orderId); });
+    if (!order) return;
+    const isCancel = mode === 'cancel';
+    const member = order.user || { username: '未知成員', nickname: '未知成員' };
+    state.handlingOrder = { order: order, mode: mode };
+    els.orderHandleEyebrow.textContent = isCancel ? '取消訂單' : '兌換核銷';
+    els.orderHandleTitle.textContent = isCancel ? '取消並退回積分' : '標記已兌現';
+    els.orderHandleNoteLabel.textContent = isCancel ? '取消原因（選填）' : '核銷備註（選填）';
+    els.orderHandleNote.placeholder = isCancel ? '例如：本週已經換過類似零食' : '例如：已於今晚兌現';
+    els.orderHandleNote.value = '';
+    els.orderHandleNoteCount.textContent = '0 / 120';
+    els.orderHandleError.hidden = true;
+    els.orderHandleSubmit.textContent = isCancel ? '確認取消並退回' : '確認已兌現';
+    els.orderHandleSubmit.classList.toggle('btn-danger', isCancel);
+    els.orderHandleSubmit.classList.toggle('btn-primary', !isCancel);
+
+    els.orderHandleSummary.innerHTML =
+      '<div class="redeem-summary-card">' +
+        shopIconHTML(order.itemIcon, 'md') +
+        '<div class="redeem-summary-info">' +
+          '<strong>' + esc(order.itemName || '獎勵商品') + '</strong>' +
+          '<p>' + esc(member.nickname || member.username) + ' · ' + fmtInt(order.cost) + ' 分' +
+            (order.note ? ' · 備註：' + esc(order.note) : '') + '</p>' +
+        '</div>' +
+      '</div>' +
+      (isCancel
+        ? '<p class="order-refund-tip">取消後將立即退回 <strong>' + fmtInt(order.cost) + ' 分</strong>給 ' + esc(member.nickname || member.username) + '，若商品有設定庫存亦會自動恢復 1 份。</p>'
+        : '');
+
+    if (!els.orderHandleDialog.open) els.orderHandleDialog.showModal();
+    window.setTimeout(function () { els.orderHandleNote.focus(); }, 30);
+  }
+
+  async function submitOrderHandle() {
+    const info = state.handlingOrder;
+    if (!info || !info.order) return;
+    const isCancel = info.mode === 'cancel';
+    const note = els.orderHandleNote.value.trim();
+    const endpoint = isCancel
+      ? '/platform/shop/redemptions/' + encodeURIComponent(info.order.id) + '/cancel'
+      : '/platform/shop/admin/redemptions/' + encodeURIComponent(info.order.id) + '/fulfill';
+
+    els.orderHandleError.hidden = true;
+    setButtonBusy(els.orderHandleSubmit, true, '處理中…');
+    try {
+      await api(endpoint, 'POST', { handleNote: note });
+      closeDialog(els.orderHandleDialog);
+      await Promise.all([
+        refreshShopSummary(true),
+        api('/platform/shop/admin/items').then(function (items) {
+          state.shopAdminItems = Array.isArray(items) ? items : [];
+        }).catch(function () {}),
+        loadShopAdminRedemptions()
+      ]);
+      renderAll();
+      toast(isCancel ? '已取消訂單並退回積分' : '已標記為兌現完成');
+    } catch (error) {
+      if (error && error.status === 401) {
+        closeDialog(els.orderHandleDialog);
+        handleError(error);
+      } else {
+        els.orderHandleError.textContent = (error && error.message) || '操作失敗，請再試一次';
+        els.orderHandleError.hidden = false;
+      }
+    } finally {
+      setButtonBusy(els.orderHandleSubmit, false, isCancel ? '確認取消並退回' : '確認已兌現');
+    }
   }
 
   /* ===== Admin ===== */
@@ -1214,7 +2295,7 @@
   function readHash() {
     const hash = window.location.hash.replace(/^#\/?/, '');
     if (!hash) return '';
-    if (hash === 'overview' || hash === 'ranking' || hash === 'profile' || hash === 'admin') return hash;
+    if (hash === 'overview' || hash === 'ranking' || hash === 'shop' || hash === 'profile' || hash === 'admin') return hash;
     if (hash.indexOf('tool/') === 0) {
       const id = hash.slice(5);
       const tool = toolById(id);
@@ -1247,6 +2328,7 @@
     window.scrollTo({ top: 0, behavior: 'auto' });
     els.main.focus({ preventScroll: true });
     if (view === 'admin') ensureAdminData();
+    if (view === 'shop') ensureShopData(false);
     if (view.indexOf('tool/') === 0 && previous === view) refreshTool();
     if (previous.indexOf('tool/') === 0 && view !== previous) silentReload();
   }
@@ -1256,6 +2338,10 @@
       await loadWorkspaceData();
       if (state.view === 'admin' && state.user.role === 'admin') {
         state.adminUsers = await api('/admin/users');
+      }
+      if (state.view === 'shop' && state.user.role === 'admin' && (state.shopTab === 'manage' || state.shopTab === 'orders')) {
+        await ensureShopAdminData(true);
+        return;
       }
       renderAll();
     } catch (error) {
@@ -1268,6 +2354,11 @@
       await loadWorkspaceData();
       if (state.view === 'admin' && state.user.role === 'admin') {
         state.adminUsers = await api('/admin/users');
+      }
+      if (state.view === 'shop' && state.user.role === 'admin' && (state.shopTab === 'manage' || state.shopTab === 'orders')) {
+        await ensureShopAdminData(true);
+        if (showToast) toast('已更新數據');
+        return;
       }
       renderAll();
       if (showToast) toast('已更新數據');
@@ -1696,6 +2787,7 @@
         warning = (error && error.message) || '';
       }
       state.adminUsers = null;
+      resetShopState();
       destroyToolFrame();
       els.authForm.reset();
       setAuthMode('login');
@@ -1704,6 +2796,7 @@
       if (state.view === 'admin' && state.user.role !== 'admin') state.view = 'overview';
       renderAll();
       if (state.view === 'admin') ensureAdminData();
+      if (state.view === 'shop') ensureShopData(false);
       toast(wasRegister ? '註冊成功，已自動登入' : '已登入');
       if (warning) toast(warning);
     } catch (error) {
@@ -1714,7 +2807,7 @@
   }
 
   async function logout() {
-    [els.userDialog, els.confirmDialog].forEach(closeDialog);
+    closeAllDialogs();
     try {
       await api('/logout', 'POST');
     } catch (error) {
@@ -1727,6 +2820,7 @@
     state.adminUsers = null;
     state.view = 'overview';
     state.rankTab = 'overall';
+    resetShopState();
     els.appRoot.hidden = true;
     els.authRoot.hidden = false;
     els.boot.hidden = true;
@@ -1753,6 +2847,12 @@
       state.user = user;
       if (changed) {
         if (state.view === 'admin' && user.role !== 'admin') state.view = 'overview';
+        if (user.role !== 'admin' && (state.shopTab === 'manage' || state.shopTab === 'orders')) {
+          state.shopTab = 'browse';
+          state.shopAdminItems = null;
+          state.shopAdminRedemptions = null;
+          state.shopAdminBalances = [];
+        }
         await loadWorkspaceData();
         if (state.view === 'admin' && user.role === 'admin') {
           state.adminUsers = await api('/admin/users');
@@ -1821,7 +2921,20 @@
     $('#confirm-cancel').addEventListener('click', function () { closeDialog(els.confirmDialog); });
     els.confirmAccept.addEventListener('click', runConfirm);
 
-    [els.userDialog, els.confirmDialog].forEach(function (dialog) {
+    $('#redeem-dialog-close').addEventListener('click', function () { closeDialog(els.redeemDialog); });
+    $('#redeem-cancel').addEventListener('click', function () { closeDialog(els.redeemDialog); });
+    $('#shop-item-dialog-close').addEventListener('click', function () { closeDialog(els.shopItemDialog); });
+    $('#shop-item-cancel').addEventListener('click', function () { closeDialog(els.shopItemDialog); });
+    $('#order-handle-close').addEventListener('click', function () { closeDialog(els.orderHandleDialog); });
+    $('#order-handle-cancel').addEventListener('click', function () { closeDialog(els.orderHandleDialog); });
+
+    [
+      els.userDialog,
+      els.confirmDialog,
+      els.redeemDialog,
+      els.shopItemDialog,
+      els.orderHandleDialog
+    ].forEach(function (dialog) {
       dialog.addEventListener('click', function (event) {
         if (event.target === dialog) closeDialog(dialog);
       });
@@ -1839,6 +2952,24 @@
       state.confirmAction = null;
       els.confirmError.hidden = true;
       els.confirmError.textContent = '';
+    });
+
+    els.redeemDialog.addEventListener('close', function () {
+      state.redeemingItem = null;
+      els.redeemError.hidden = true;
+      els.redeemError.textContent = '';
+    });
+
+    els.shopItemDialog.addEventListener('close', function () {
+      state.editingShopItemId = null;
+      els.shopItemNameError.hidden = true;
+      els.shopItemError.hidden = true;
+    });
+
+    els.orderHandleDialog.addEventListener('close', function () {
+      state.handlingOrder = null;
+      els.orderHandleError.hidden = true;
+      els.orderHandleError.textContent = '';
     });
 
     document.addEventListener('keydown', function (event) {
@@ -1940,12 +3071,175 @@
       return;
     }
 
+    /* Shop clicks */
+    const shopTabBtn = event.target.closest('[data-shop-tab]');
+    if (shopTabBtn) {
+      const targetTab = shopTabBtn.getAttribute('data-shop-tab');
+      if ((targetTab === 'manage' || targetTab === 'orders') && (!state.user || state.user.role !== 'admin')) {
+        toast('只有管理員可以進入此分頁');
+        return;
+      }
+      state.shopTab = targetTab;
+      renderMain();
+      if (targetTab === 'manage' || targetTab === 'orders') {
+        ensureShopAdminData(false);
+      }
+      const next = $('[data-shop-tab="' + state.shopTab + '"]');
+      if (next) next.focus();
+      return;
+    }
+
+    const shopCatBtn = event.target.closest('[data-shop-cat]');
+    if (shopCatBtn) {
+      state.shopCategory = shopCatBtn.getAttribute('data-shop-cat');
+      renderMain();
+      const catButtons = document.querySelectorAll('[data-shop-cat]');
+      for (let i = 0; i < catButtons.length; i += 1) {
+        if (catButtons[i].getAttribute('data-shop-cat') === state.shopCategory) {
+          catButtons[i].focus();
+          break;
+        }
+      }
+      return;
+    }
+
+    if (event.target.closest('[data-shop-affordable-toggle]')) {
+      state.shopOnlyAffordable = !state.shopOnlyAffordable;
+      renderMain();
+      const next = $('[data-shop-affordable-toggle]');
+      if (next) next.focus();
+      return;
+    }
+
+    if (event.target.closest('[data-shop-clear-filter]')) {
+      state.shopCategory = 'all';
+      state.shopQuery = '';
+      state.shopOnlyAffordable = false;
+      renderMain();
+      return;
+    }
+
+    const shopRedeemBtn = event.target.closest('[data-shop-redeem]');
+    if (shopRedeemBtn) {
+      openRedeemDialog(shopRedeemBtn.getAttribute('data-shop-redeem'));
+      return;
+    }
+
+    const shopCancelMineBtn = event.target.closest('[data-shop-cancel-mine]');
+    if (shopCancelMineBtn) {
+      cancelMyRedemption(shopCancelMineBtn.getAttribute('data-shop-cancel-mine'));
+      return;
+    }
+
+    if (event.target.closest('[data-shop-add-item]')) {
+      openShopItemDialog(null);
+      return;
+    }
+
+    const shopEditItemBtn = event.target.closest('[data-shop-edit-item]');
+    if (shopEditItemBtn) {
+      openShopItemDialog(shopEditItemBtn.getAttribute('data-shop-edit-item'));
+      return;
+    }
+
+    const shopToggleItemBtn = event.target.closest('[data-shop-toggle-item]');
+    if (shopToggleItemBtn) {
+      toggleShopItemEnabled(shopToggleItemBtn.getAttribute('data-shop-toggle-item'), shopToggleItemBtn);
+      return;
+    }
+
+    const shopDeleteItemBtn = event.target.closest('[data-shop-delete-item]');
+    if (shopDeleteItemBtn) {
+      deleteShopItem(shopDeleteItemBtn.getAttribute('data-shop-delete-item'));
+      return;
+    }
+
+    const shopSeedBtn = event.target.closest('[data-shop-seed]');
+    if (shopSeedBtn) {
+      seedShopItems(shopSeedBtn);
+      return;
+    }
+
+    const shopIconPick = event.target.closest('[data-shop-icon-pick]');
+    if (shopIconPick) {
+      els.shopItemIcon.value = shopIconPick.getAttribute('data-shop-icon-pick');
+      updateShopItemIconPreview();
+      return;
+    }
+
+    const shopOrderStatusBtn = event.target.closest('[data-shop-order-status]');
+    if (shopOrderStatusBtn) {
+      state.shopOrderStatus = shopOrderStatusBtn.getAttribute('data-shop-order-status');
+      state.shopAdminRedemptions = null;
+      renderMain();
+      loadShopAdminRedemptions().then(function (ok) {
+        if (ok && state.user && state.view === 'shop') {
+          renderNav();
+          renderMain();
+        }
+      });
+      return;
+    }
+
+    const shopFilterUserBtn = event.target.closest('[data-shop-filter-user]');
+    if (shopFilterUserBtn) {
+      const uid = shopFilterUserBtn.getAttribute('data-shop-filter-user');
+      state.shopOrderUserId = String(state.shopOrderUserId) === String(uid) ? '' : uid;
+      state.shopAdminRedemptions = null;
+      renderMain();
+      loadShopAdminRedemptions().then(function (ok) {
+        if (ok && state.user && state.view === 'shop') {
+          renderNav();
+          renderMain();
+        }
+      });
+      return;
+    }
+
+    const shopFulfillBtn = event.target.closest('[data-shop-order-fulfill]');
+    if (shopFulfillBtn) {
+      openOrderHandleDialog(shopFulfillBtn.getAttribute('data-shop-order-fulfill'), 'fulfill');
+      return;
+    }
+
+    const shopOrderCancelBtn = event.target.closest('[data-shop-order-cancel]');
+    if (shopOrderCancelBtn) {
+      openOrderHandleDialog(shopOrderCancelBtn.getAttribute('data-shop-order-cancel'), 'cancel');
+      return;
+    }
+
   }
 
   function handleInput(event) {
     if (event.target.id === 'admin-search') {
       state.adminQuery = event.target.value;
       updateAdminResults();
+      return;
+    }
+    if (event.target.id === 'shop-search') {
+      state.shopQuery = event.target.value;
+      updateShopBrowseResults();
+      return;
+    }
+    if (event.target.id === 'shop-admin-search') {
+      state.shopAdminItemQuery = event.target.value;
+      updateShopAdminItemsResults();
+      return;
+    }
+    if (event.target.id === 'shop-item-icon') {
+      updateShopItemIconPreview();
+      return;
+    }
+    if (event.target.id === 'redeem-note') {
+      els.redeemNoteCount.textContent = String(event.target.value.length) + ' / 120';
+      return;
+    }
+    if (event.target.id === 'shop-item-desc') {
+      els.shopItemDescCount.textContent = String(event.target.value.length) + ' / 200';
+      return;
+    }
+    if (event.target.id === 'order-handle-note') {
+      els.orderHandleNoteCount.textContent = String(event.target.value.length) + ' / 120';
       return;
     }
     if (event.target.id === 'profile-avatar') {
@@ -1961,6 +3255,23 @@
     if (event.target.id === 'admin-role') {
       state.adminRole = event.target.value;
       updateAdminResults();
+      return;
+    }
+    if (event.target.id === 'shop-admin-status') {
+      state.shopAdminItemStatus = event.target.value;
+      updateShopAdminItemsResults();
+      return;
+    }
+    if (event.target.id === 'shop-order-user') {
+      state.shopOrderUserId = event.target.value;
+      state.shopAdminRedemptions = null;
+      renderMain();
+      loadShopAdminRedemptions().then(function (ok) {
+        if (ok && state.user && state.view === 'shop') {
+          renderNav();
+          renderMain();
+        }
+      });
     }
   }
 
@@ -1977,6 +3288,15 @@
     } else if (event.target.id === 'user-form') {
       event.preventDefault();
       saveUser();
+    } else if (event.target.id === 'redeem-form') {
+      event.preventDefault();
+      submitRedeem();
+    } else if (event.target.id === 'shop-item-form') {
+      event.preventDefault();
+      saveShopItem();
+    } else if (event.target.id === 'order-handle-form') {
+      event.preventDefault();
+      submitOrderHandle();
     }
   }
 
@@ -2012,6 +3332,7 @@
       if (state.view === 'admin' && state.user.role !== 'admin') state.view = 'overview';
       renderAll();
       if (state.view === 'admin') ensureAdminData();
+      if (state.view === 'shop') ensureShopData(false);
       if (warning) toast(warning);
     } else {
       els.boot.hidden = true;

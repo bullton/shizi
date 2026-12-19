@@ -55,7 +55,7 @@
 :root [hidden]:where(:not([hidden="until-found" i])) { display: none; }
 /* /OD-LAYOUT-PRIMITIVES v1 */
 </style>
-<link rel="stylesheet" href="/hub/hub.css?v=20261105-2">
+<link rel="stylesheet" href="/hub/hub.css?v=20261219-1">
 </head>
 <body>
 <a class="skip-link" href="#main">跳至主要內容</a>
@@ -216,9 +216,141 @@
   </div>
 </dialog>
 
+<dialog class="dialog dialog-sm" id="redeem-dialog" aria-labelledby="redeem-dialog-title">
+  <div class="dialog-head">
+    <div>
+      <p class="eyebrow">確認兌換</p>
+      <h2 id="redeem-dialog-title">兌換獎勵</h2>
+    </div>
+    <button class="icon-btn" id="redeem-dialog-close" type="button" aria-label="關閉">
+      <svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" style="--od-icon-size:18px"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <div class="dialog-body">
+    <div id="redeem-summary"></div>
+    <div class="redeem-breakdown" id="redeem-breakdown"></div>
+    <form id="redeem-form" novalidate>
+      <label class="field">
+        <span class="field-label">給家長的備註（選填）</span>
+        <textarea id="redeem-note" rows="3" maxlength="120" placeholder="例如：想吃草莓味／今晚飯後看"></textarea>
+        <span class="field-count" id="redeem-note-count">0 / 120</span>
+      </label>
+      <p class="field-error" id="redeem-error" hidden></p>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" id="redeem-cancel" type="button">取消</button>
+        <button class="btn btn-primary" id="redeem-submit" type="submit">確認兌換</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+
+<dialog class="dialog" id="shop-item-dialog" aria-labelledby="shop-item-dialog-title">
+  <div class="dialog-head">
+    <div>
+      <p class="eyebrow">商品管理</p>
+      <h2 id="shop-item-dialog-title">新增商品</h2>
+    </div>
+    <button class="icon-btn" id="shop-item-dialog-close" type="button" aria-label="關閉">
+      <svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" style="--od-icon-size:18px"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <div class="dialog-body">
+    <form id="shop-item-form" novalidate>
+      <label class="field">
+        <span class="field-label">商品名稱 *</span>
+        <input id="shop-item-name" type="text" maxlength="40" required placeholder="例如：睇多 30 分鐘卡通">
+      </label>
+      <p class="field-error" id="shop-item-name-error" hidden></p>
+
+      <div class="shop-icon-row">
+        <label class="field od-fill">
+          <span class="field-label">商品圖示（emoji 或圖片網址）</span>
+          <input id="shop-item-icon" type="text" maxlength="300" placeholder="例如 🎁 或 https://…">
+        </label>
+        <div class="shop-icon-preview-box" aria-hidden="true">
+          <span id="shop-item-icon-preview"></span>
+        </div>
+      </div>
+      <div class="avatar-picks shop-icon-picks" id="shop-icon-picks" role="group" aria-label="快速挑選獎勵圖示"></div>
+
+      <div class="shop-form-grid">
+        <label class="field">
+          <span class="field-label">商品分類 *</span>
+          <select id="shop-item-category">
+            <option value="特權">特權</option>
+            <option value="零食">零食</option>
+            <option value="玩具">玩具</option>
+            <option value="活動">活動</option>
+            <option value="其他">其他</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="field-label">所需積分 *</span>
+          <input id="shop-item-cost" type="number" min="1" step="1" inputmode="numeric" required placeholder="例如 50">
+        </label>
+      </div>
+
+      <div class="shop-form-grid">
+        <label class="field">
+          <span class="field-label">庫存數量</span>
+          <input id="shop-item-stock" type="number" min="0" step="1" inputmode="numeric" placeholder="留空表示不限量">
+        </label>
+        <label class="field">
+          <span class="field-label">排序權重（越小越靠前）</span>
+          <input id="shop-item-sort" type="number" step="1" inputmode="numeric" value="0">
+        </label>
+      </div>
+
+      <label class="field">
+        <span class="field-label">商品說明（選填）</span>
+        <textarea id="shop-item-desc" rows="3" maxlength="200" placeholder="簡單說明獎勵內容或兌換規則"></textarea>
+        <span class="field-count" id="shop-item-desc-count">0 / 200</span>
+      </label>
+
+      <label class="shop-check-field">
+        <input id="shop-item-enabled" type="checkbox" checked>
+        <span>上架狀態（勾選後所有成員可見並可兌換）</span>
+      </label>
+
+      <p class="field-error" id="shop-item-error" hidden></p>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" id="shop-item-cancel" type="button">取消</button>
+        <button class="btn btn-primary" id="shop-item-save" type="submit">保存商品</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+
+<dialog class="dialog dialog-sm" id="order-handle-dialog" aria-labelledby="order-handle-title">
+  <div class="dialog-head">
+    <div>
+      <p class="eyebrow" id="order-handle-eyebrow">兌換核銷</p>
+      <h2 id="order-handle-title">處理訂單</h2>
+    </div>
+    <button class="icon-btn" id="order-handle-close" type="button" aria-label="關閉">
+      <svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" style="--od-icon-size:18px"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <div class="dialog-body">
+    <div id="order-handle-summary"></div>
+    <form id="order-handle-form" novalidate>
+      <label class="field">
+        <span class="field-label" id="order-handle-note-label">核銷備註（選填）</span>
+        <textarea id="order-handle-note" rows="3" maxlength="120" placeholder="例如：已於今晚兌現"></textarea>
+        <span class="field-count" id="order-handle-note-count">0 / 120</span>
+      </label>
+      <p class="field-error" id="order-handle-error" hidden></p>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" id="order-handle-cancel" type="button">取消</button>
+        <button class="btn btn-primary" id="order-handle-submit" type="submit">確認</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 <div class="sr-only" id="live" role="status" aria-live="polite"></div>
 
-<script src="/hub/hub.js?v=20261106-1" defer></script>
+<script src="/hub/hub.js?v=20261219-1" defer></script>
 </body>
 </html>

@@ -1242,7 +1242,10 @@ async function handleAPI(req, res, parsedUrl) {
     db.users.splice(userIdx, 1);
     db.progress = db.progress.filter(p => p.userId !== userId);
     db.attempts = db.attempts.filter(a => a.userId !== userId);
-    saveData(db);
+    if (Array.isArray(db.shopRedemptions)) {
+      db.shopRedemptions = db.shopRedemptions.filter(r => String(r.userId) !== String(userId));
+    }
+    await saveData(db);
     jsonResponse(res, 200, { success: true });
     return;
   }

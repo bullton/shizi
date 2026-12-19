@@ -8,6 +8,7 @@ const { createAuth, PUBLIC_API } = require('./core/auth');
 const { readTools } = require('./core/tools');
 const { buildRanking } = require('./core/ranking');
 const { listUsers } = require('./core/delegation');
+const { createShop } = require('./core/shop');
 
 const rootDir = path.join(__dirname, '..');
 const legacyDataFile = path.join(rootDir, 'shizi-data.json');
@@ -27,11 +28,19 @@ const store = createStore(dataFile, {
   attempts: [],
   chars: [],
   assignments: [],
+  shopItems: [],
+  shopRedemptions: [],
   config: { aiToken: '' }
 });
 
 const auth = createAuth({ db: store.data, saveData: store.save });
 const toolModules = loadToolModules();
+const shop = createShop({
+  rootDir,
+  db: store.data,
+  saveData: store.save,
+  toolModules
+});
 
 function loadToolModules() {
   const toolsDir = path.join(__dirname, 'tools');
@@ -181,6 +190,11 @@ const server = http.createServer(async (req, res) => {
         tools: readTools(rootDir),
         modules: toolModules
       }));
+      return;
+    }
+
+    if (pathname === '/api/platform/shop' || pathname.startsWith('/api/platform/shop/')) {
+      await shop.handleAPI(req, res, parsedUrl, user);
       return;
     }
 
