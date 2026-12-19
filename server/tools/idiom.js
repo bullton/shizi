@@ -4,7 +4,7 @@ const { NODES, IDIOMS, QUESTIONS } = require('./idiom-seed');
 const { createDrill, hkDate, shuffle } = require('../core/drill');
 const { parseImportText, csvCell } = require('../core/csv');
 
-function createIdiomTool({ rootDir, toolDir, db, saveData: storeSave, dataExists, auth }) {
+function createIdiomTool({ rootDir, toolDir, db, saveData: storeSave, dataExists, auth, points = null }) {
   const saveData = () => storeSave();
 
   function requireAuth(req, res) {
@@ -74,7 +74,8 @@ function createIdiomTool({ rootDir, toolDir, db, saveData: storeSave, dataExists
       correct_word: question.correct_option
     }),
     targetLabel: '場景',
-    roundPrefix: 'IR_'
+    roundPrefix: 'IR_',
+    points
   });
 
   const idiom = drill.data;

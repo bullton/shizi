@@ -38,7 +38,7 @@ function percent(part, total) {
   return total ? Math.round((Number(part || 0) / total) * 1000) / 10 : 0;
 }
 
-function createPoetryTool({ rootDir, toolDir, db, saveData: storeSave, auth }) {
+function createPoetryTool({ rootDir, toolDir, db, saveData: storeSave, auth, points = null }) {
   const saveData = () => storeSave();
   const bank = JSON.parse(fs.readFileSync(path.join(toolDir, 'poems.json'), 'utf8'));
   const seedPoems = Array.isArray(bank.poems) ? bank.poems : [];
@@ -311,15 +311,28 @@ function createPoetryTool({ rootDir, toolDir, db, saveData: storeSave, auth }) {
     if (!poem) return { status: 404, body: { error: '找不到這首詩' } };
     if (!STEPS.includes(step)) return { status: 400, body: { error: '未知的學習步驟' } };
     const record = ensureProgress(user.id, poem.id);
+    const wasMastered = !!record.masteredAt;
     record.steps[step] = true;
     record.lastPracticedAt = new Date().toISOString();
     syncMastery(record);
+    let pointsAwarded = 0;
+    if (!wasMastered && !!record.masteredAt && points) {
+      const awardRes = points.awardMastery({
+        userId: user.id,
+        toolId: 'poetry',
+        itemKey: poem.id,
+        label: '掌握古詩《' + poem.title + '》',
+        at: record.masteredAt
+      });
+      pointsAwarded = awardRes.awarded;
+    }
     await saveData();
     return {
       status: 200,
       body: {
         progress: summaryOf(poem, record),
-        mastered: !!record.masteredAt
+        mastered: !!record.masteredAt,
+        pointsAwarded
       }
     };
   }
@@ -336,12 +349,24 @@ function createPoetryTool({ rootDir, toolDir, db, saveData: storeSave, auth }) {
     const passed = accuracy >= MASTERY_LINE;
     const attemptedAt = new Date().toISOString();
     const record = ensureProgress(user.id, poem.id);
+    const wasMastered = !!record.masteredAt;
     record.dictationAttempts = (Number(record.dictationAttempts) || 0) + 1;
     record.bestDictation = Math.max(Number(record.bestDictation) || 0, accuracy);
     record.errors = errors;
     record.lastPracticedAt = attemptedAt;
     if (passed) record.steps.dictation = true;
     syncMastery(record);
+    let pointsAwarded = 0;
+    if (!wasMastered && !!record.masteredAt && points) {
+      const awardRes = points.awardMastery({
+        userId: user.id,
+        toolId: 'poetry',
+        itemKey: poem.id,
+        label: '掌握古詩《' + poem.title + '》',
+        at: record.masteredAt
+      });
+      pointsAwarded = awardRes.awarded;
+    }
     db.poetry.attempts.push({
       id: generateId(new Set(db.poetry.attempts.map(attempt => attempt.id))),
       userId: user.id,
@@ -364,7 +389,8 @@ function createPoetryTool({ rootDir, toolDir, db, saveData: storeSave, auth }) {
         lines: results,
         errors,
         progress: summaryOf(poem, record),
-        mastered: !!record.masteredAt
+        mastered: !!record.masteredAt,
+        pointsAwarded
       }
     };
   }
@@ -1016,7 +1042,12 @@ function createPoetryTool({ rootDir, toolDir, db, saveData: storeSave, auth }) {
     jsonResponse(res, 404, { error: 'API Not Found' });
   }
 
-  return { id: 'poetry', handleAPI, stats };
+  return {
+    id: 'poetry',
+    handleAPI,
+    stats,
+    getPoemTitle: poemId => (poemById.get(String(poemId)) || {}).title || null
+  };
 }
 
 module.exports = { id: 'poetry', create: createPoetryTool };

@@ -534,6 +534,7 @@
       correctAttempts: 0,
       wrongAttemptsTotal: 0,
       mastered: 0,
+      pointsAwarded: 0,
       combo: 0,
       startedAt: Date.now(),
       wrongWords: [],
@@ -710,6 +711,7 @@
         round.answered = true;
         round.lastResult = result;
         round.mastered += result.becameMastered ? 1 : 0;
+        round.pointsAwarded = (round.pointsAwarded || 0) + (Number(result.pointsAwarded) || 0);
         if (result.taskProgress) round.taskProgress = result.taskProgress;
         renderRound();
         speak(result.word && result.word.word ? result.word.word : round.current.say);
@@ -799,14 +801,21 @@
     } else {
       els.cardExample.innerHTML = '';
     }
+    const ptsAwarded = Number(result && result.pointsAwarded) || 0;
     if (revealed) {
       els.cardMastery.textContent = '先看答案，下一次再自己拼。';
     } else if (result && result.becameMastered) {
-      els.cardMastery.textContent = '已掌握！連續兩次拼對。';
+      els.cardMastery.textContent = ptsAwarded > 0
+        ? '已掌握！連續兩次拼對（+' + fmtInt(ptsAwarded) + ' 商城積分）。'
+        : '已掌握！連續兩次拼對。';
     } else if (result && result.boxLevel === 3) {
-      els.cardMastery.textContent = '已掌握，繼續保持。';
+      els.cardMastery.textContent = ptsAwarded > 0
+        ? '已掌握，繼續保持（+' + fmtInt(ptsAwarded) + ' 商城積分）。'
+        : '已掌握，繼續保持。';
     } else {
-      els.cardMastery.textContent = '拼對了！再拼對一次就會掌握。';
+      els.cardMastery.textContent = ptsAwarded > 0
+        ? '拼對了！獲得 +' + fmtInt(ptsAwarded) + ' 商城積分。'
+        : '拼對了！再拼對一次就會掌握。';
     }
     const isLast = round && round.index + 1 >= round.queue.length;
     els.cardNext.textContent = isLast ? '完成這一輪 →' : '下一個 →';
@@ -852,6 +861,7 @@
       wrong: round.wrongAttemptsTotal,
       accuracy: attempts ? (round.correctAttempts / attempts) * 100 : 0,
       mastered: round.mastered,
+      pointsAwarded: round.pointsAwarded || 0,
       taskProgress: round.taskProgress,
       wrongWords: Array.from(wrongMap.values()),
       mode: round.practice ? 'practice' : 'task',
@@ -869,19 +879,32 @@
     if (!summary) return;
     els.summaryTitle.textContent = summary.title;
     els.summarySub.textContent = summary.sub ? '任務：' + summary.sub : '';
-    els.summaryStats.innerHTML = [
+    const ptsAwarded = Number(summary.pointsAwarded) || 0;
+    const statsCards = [
       ['完成', summary.total, '詞'],
       ['拼對', summary.correct, '次'],
       ['正確率', fmtPct(summary.accuracy), '%'],
       ['新掌握', summary.mastered, '詞']
-    ].map(item => '<div class="summary-stat"><strong>' + esc(item[1]) + '</strong><span>' + esc(item[0]) + (item[2] ? ' · ' + esc(item[2]) : '') + '</span></div>').join('');
+    ].map(item => '<div class="summary-stat"><strong>' + esc(item[1]) + '</strong><span>' + esc(item[0]) + (item[2] ? ' · ' + esc(item[2]) : '') + '</span></div>');
+    if (ptsAwarded > 0) {
+      statsCards.push(
+        '<div class="summary-stat" style="grid-column:1 / -1;background:#e5efe9;color:#2f6a56">' +
+          '<strong>+' + esc(fmtInt(ptsAwarded)) + '</strong>' +
+          '<span>本次獲得商城積分</span>' +
+        '</div>'
+      );
+    }
+    els.summaryStats.innerHTML = statsCards.join('');
 
+    const pointsHint = ptsAwarded === 0
+      ? '<p class="task-foot-note" style="margin-top:8px">掌握單詞後，每詞可獲 +5 商城積分。</p>'
+      : '';
     if (summary.taskProgress) {
       const progress = Math.max(0, Math.min(100, Number(summary.taskProgress.progress) || 0));
       els.summaryProgress.innerHTML = '<div class="progress-line"><span>任務掌握 <strong>' + fmtInt(summary.taskProgress.mastered) + '</strong> / ' + fmtInt(summary.taskProgress.total) + '</span><span>' + fmtPct(progress) + '%</span></div>' +
-        '<span class="progress-track is-honey"><span style="width:' + progress + '%"></span></span>';
+        '<span class="progress-track is-honey"><span style="width:' + progress + '%"></span></span>' + pointsHint;
     } else {
-      els.summaryProgress.innerHTML = '<p class="task-foot-note">自由練習不計入任務進度。已掌握 ' + fmtInt(summary.mastered) + ' 個詞。</p>';
+      els.summaryProgress.innerHTML = '<p class="task-foot-note">自由練習不計入任務進度。已掌握 ' + fmtInt(summary.mastered) + ' 個詞。</p>' + pointsHint;
     }
 
     if (summary.wrongWords.length) {

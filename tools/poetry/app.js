@@ -912,7 +912,13 @@
           '<button type="button" class="btn btn-ghost" data-paper-toggle="1">對照原文</button>' +
           '<button type="button" class="btn btn-ghost" data-action="back-hall">返回詩園</button>' +
         '</div>' +
-        (poem.mastered ? '<p class="step-hint result-pass">這首詩已達到「已掌握」，可以去詩園看看其他詩了。</p>' : '');
+        (poem.mastered
+          ? '<p class="step-hint result-pass">' +
+            (Number(result.pointsAwarded) > 0
+              ? '🎉 整首掌握達成！獲得 +' + esc(fmtInt(result.pointsAwarded)) + ' 商城積分。'
+              : '這首詩已達到「已掌握」，可以去詩園看看其他詩了。') +
+            '</p>'
+          : '');
     }
     return stepHead() +
       '<p class="step-desc">原文已經收起來。憑記憶把每一句寫下來，標點可以不寫。按「提交默寫」看看自己記得多少。</p>' +
@@ -1027,7 +1033,9 @@
       applyProgress(result.progress);
       await loadOverview();
       renderLearn();
-      if (result.mastered && !wasMastered) toast('《' + state.poem.title + '》已掌握，得一枚詩印。');
+      const ptsAwarded = Number(result.pointsAwarded) || 0;
+      if (ptsAwarded > 0) toast('🎉 整首掌握達成！獲得 +' + fmtInt(ptsAwarded) + ' 商城積分');
+      else if (result.mastered && !wasMastered) toast('《' + state.poem.title + '》已掌握，得一枚詩印。');
       else toast('已完成「' + STEP_LABELS[step] + '」');
     } catch (error) {
       toast(error.message || '未能保存進度');
@@ -1056,7 +1064,9 @@
       applyProgress(result.progress);
       await loadOverview();
       renderLearn();
-      if (result.passed) toast(result.mastered && !wasMastered ? '默寫通過，這首詩已掌握。' : '默寫通過，正確率 ' + result.accuracy + '%。');
+      const ptsAwarded = Number(result.pointsAwarded) || 0;
+      if (ptsAwarded > 0) toast('🎉 整首掌握達成！獲得 +' + fmtInt(ptsAwarded) + ' 商城積分');
+      else if (result.passed) toast(result.mastered && !wasMastered ? '默寫通過，這首詩已掌握。' : '默寫通過，正確率 ' + result.accuracy + '%。');
       else toast('默寫正確率 ' + result.accuracy + '%，再試一次。');
     } catch (error) {
       toast(error.message || '未能提交默寫');

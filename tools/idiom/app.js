@@ -485,7 +485,10 @@
       els.feedback.hidden = false;
       els.feedback.className = 'feedback ' + (feedback.correct ? 'is-correct' : 'is-wrong');
       els.feedbackIcon.textContent = feedback.correct ? '✓' : '!';
-      els.feedbackTitle.textContent = feedback.correct ? '答對了' : '再留意一下題眼';
+      const ptsAwarded = Number(feedback.pointsAwarded) || 0;
+      els.feedbackTitle.textContent = feedback.correct
+        ? (ptsAwarded > 0 ? '答對了（+' + ptsAwarded + ' 商城積分）' : '答對了')
+        : '再留意一下題眼';
       els.feedbackAnswer.textContent = feedback.correct
         ? '正確答案：' + feedback.correctOption
         : '正確答案：' + feedback.correctOption;
@@ -586,18 +589,32 @@
     const summary = state.summary;
     if (!summary) return;
     els.summaryTitle.textContent = summary.accuracy >= 90 ? '漂亮的一輪！' : summary.accuracy >= 70 ? '穩穩進步' : '再來一輪會更好';
-    els.summaryStats.innerHTML = [
-      '<div class="summary-stat"><strong>' + summary.accuracy + '%</strong><span>本輪正確率</span></div>',
-      '<div class="summary-stat"><strong>' + summary.newlyMastered + '</strong><span>新掌握題數</span></div>',
-      '<div class="summary-stat"><strong>' + summary.answered + '</strong><span>作答次數</span></div>'
-    ].join('');
+    const ptsAwarded = Number(summary.pointsAwarded) || 0;
+    const statsCards = [
+      '<div class="summary-stat"><strong>' + esc(summary.accuracy) + '%</strong><span>本輪正確率</span></div>',
+      '<div class="summary-stat"><strong>' + esc(summary.newlyMastered) + '</strong><span>新掌握題數</span></div>',
+      '<div class="summary-stat"><strong>' + esc(summary.answered) + '</strong><span>作答次數</span></div>'
+    ];
+    if (ptsAwarded > 0) {
+      statsCards.push(
+        '<div class="summary-stat" style="grid-column:1 / -1;background:#e5efe9;color:#2f6a56">' +
+          '<strong>+' + esc(ptsAwarded) + '</strong>' +
+          '<span>商城積分</span>' +
+        '</div>'
+      );
+    }
+    els.summaryStats.innerHTML = statsCards.join('');
+    const pointsTip = (ptsAwarded === 0 && !summary.freePractice)
+      ? '<p class="summary-note">跨天連續答對達標掌握後，每題可獲 +5 商城積分。</p>'
+      : '';
     if (summary.task) {
       els.summaryProgress.innerHTML = '<p><span>本輪完成</span><span>' + Number(summary.total || 0) + ' / ' + Number(summary.total || 0) + ' 題</span></p>' +
         '<p><span>任務掌握</span><span>' + summary.task.mastered + ' / ' + summary.task.total + ' 題</span></p>' +
         '<span class="progress-track"><span style="width:' + Number(summary.task.progress || 0) + '%"></span></span>' +
-        '<p class="summary-note">' + (summary.freePractice ? '本輪為自由練習，不計入掌握；明天再練才會繼續累積。' : '掌握需跨天連續答對 ' + Number(summary.task.pass_streak || 3) + ' 次；今天先練熟，下次再答對會繼續累積。') + '</p>';
+        '<p class="summary-note">' + (summary.freePractice ? '本輪為自由練習，不計入掌握；明天再練才會繼續累積。' : '掌握需跨天連續答對 ' + Number(summary.task.pass_streak || 3) + ' 次；今天先練熟，下次再答對會繼續累積。') + '</p>' +
+        pointsTip;
     } else {
-      els.summaryProgress.innerHTML = '';
+      els.summaryProgress.innerHTML = pointsTip;
     }
     if (summary.wrongQuestions && summary.wrongQuestions.length) {
       els.summaryWrong.innerHTML = '<h3>這一輪遇過的錯題</h3><ul>' + summary.wrongQuestions.map(item => {

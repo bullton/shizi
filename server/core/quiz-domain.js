@@ -3,6 +3,7 @@ const path = require('path');
 const { jsonResponse, parseBody } = require('./http');
 const { generateId } = require('./ids');
 const { createDrill, shuffle } = require('./drill');
+const { makeQuestionLabel } = require('./points');
 
 const SEED_VERSION = 1;
 const PRACTICE_COOLDOWN_MS = 6 * 60 * 60 * 1000;
@@ -106,7 +107,7 @@ function splitLegacyQuiz({ db, saveData, key, domain, nodes }) {
   console.log('[' + key + '] 已從舊三合一題庫遷移 ' + questions.length + ' 題、' + tasks.length + ' 個任務');
 }
 
-function createDomainQuizTool({ rootDir, toolDir, db, saveData: storeSave, auth }, config) {
+function createDomainQuizTool({ rootDir, toolDir, db, saveData: storeSave, auth, points = null }, config) {
   const saveData = () => storeSave();
   const id = config.id;
   const domain = config.domain;
@@ -200,7 +201,8 @@ function createDomainQuizTool({ rootDir, toolDir, db, saveData: storeSave, auth 
       explanation: question.explanation
     }),
     targetLabel: config.targetLabel || '類別',
-    roundPrefix: config.roundPrefix || 'QZ_'
+    roundPrefix: config.roundPrefix || 'QZ_',
+    points
   });
 
   const quiz = drill.data;
@@ -394,6 +396,7 @@ function createDomainQuizTool({ rootDir, toolDir, db, saveData: storeSave, auth 
       retryCount: new Map(),
       mastered: new Set(),
       wrong: new Map(),
+      pointsAwarded: 0,
       answered: false,
       startedAt: Date.now()
     };
@@ -493,9 +496,21 @@ function createDomainQuizTool({ rootDir, toolDir, db, saveData: storeSave, auth 
 
     let globalResult = null;
     let taskResult = null;
+    let pointsAwarded = 0;
     if (!round.freePractice) {
       const globalRecord = drill.ensureMastery(user.id, question.question_id);
       globalResult = drill.advanceRecord(globalRecord, correct, passStreak, practicedAt);
+      if (points && globalResult && globalResult.becameMastered) {
+        const awardRes = points.awardMastery({
+          userId: user.id,
+          toolId: domain,
+          itemKey: question.question_id,
+          label: makeQuestionLabel(question, domain),
+          at: practicedAt
+        });
+        pointsAwarded = awardRes.awarded;
+        round.pointsAwarded = (round.pointsAwarded || 0) + pointsAwarded;
+      }
       if (task && !task.is_archived) {
         const taskRecord = drill.ensureTaskMastery(user.id, task.task_id, question.question_id);
         taskResult = drill.advanceRecord(taskRecord, correct, passStreak, practicedAt);
@@ -548,6 +563,7 @@ function createDomainQuizTool({ rootDir, toolDir, db, saveData: storeSave, auth 
         retryAdded,
         becameMastered: taskResult ? taskResult.becameMastered : (globalResult ? globalResult.becameMastered : false),
         boxLevel: taskResult ? taskResult.box_level : (globalResult ? globalResult.box_level : 0),
+        pointsAwarded,
         taskProgress: task ? drill.taskProgress(task, user.id) : null
       }
     };
@@ -580,6 +596,7 @@ function createDomainQuizTool({ rootDir, toolDir, db, saveData: storeSave, auth 
       retries: round.retries,
       freePractice: !!round.freePractice,
       newlyMastered: round.mastered.size,
+      pointsAwarded: round.pointsAwarded || 0,
       wrongQuestions
     };
   }

@@ -55,7 +55,7 @@
 :root [hidden]:where(:not([hidden="until-found" i])) { display: none; }
 /* /OD-LAYOUT-PRIMITIVES v1 */
 </style>
-<link rel="stylesheet" href="/hub/hub.css?v=20261219-1">
+<link rel="stylesheet" href="/hub/hub.css?v=20261219-2">
 </head>
 <body>
 <a class="skip-link" href="#main">跳至主要內容</a>
@@ -289,6 +289,7 @@
           <input id="shop-item-cost" type="number" min="1" step="1" inputmode="numeric" required placeholder="例如 50">
         </label>
       </div>
+      <p class="shop-cost-hint" id="shop-item-cost-hint" aria-live="polite"></p>
 
       <div class="shop-form-grid">
         <label class="field">
@@ -348,9 +349,71 @@
   </div>
 </dialog>
 
+<dialog class="dialog dialog-lg" id="member-ledger-dialog" aria-labelledby="member-ledger-title">
+  <div class="dialog-head">
+    <div>
+      <p class="eyebrow">成員積分流水</p>
+      <h2 id="member-ledger-title">流水明細</h2>
+    </div>
+    <button class="icon-btn" id="member-ledger-close" type="button" aria-label="關閉">
+      <svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" style="--od-icon-size:18px"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <div class="dialog-body">
+    <div id="member-ledger-summary"></div>
+    <div class="shop-cats shop-ledger-filters" id="member-ledger-filters" role="group" aria-label="流水類型篩選"></div>
+    <div id="member-ledger-body"></div>
+  </div>
+</dialog>
+
+<dialog class="dialog dialog-sm" id="points-adjust-dialog" aria-labelledby="points-adjust-title">
+  <div class="dialog-head">
+    <div>
+      <p class="eyebrow">家長手動獎懲</p>
+      <h2 id="points-adjust-title">調整積分</h2>
+    </div>
+    <button class="icon-btn" id="points-adjust-close" type="button" aria-label="關閉">
+      <svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" style="--od-icon-size:18px"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <div class="dialog-body">
+    <div id="points-adjust-summary"></div>
+    <form id="points-adjust-form" novalidate>
+      <div class="field">
+        <span class="field-label">調整類型</span>
+        <div class="adjust-mode-switch" role="group" aria-label="調整類型">
+          <button class="adjust-mode-btn is-active is-earn" type="button" data-adjust-mode="add" aria-pressed="true">獎勵加分 (+)</button>
+          <button class="adjust-mode-btn is-spend" type="button" data-adjust-mode="deduct" aria-pressed="false">扣減積分 (-)</button>
+        </div>
+      </div>
+      <div class="field">
+        <span class="field-label">積分數量 *</span>
+        <input id="points-adjust-amount" type="number" min="1" step="1" inputmode="numeric" required placeholder="請輸入正整數，例如 10">
+        <div class="adjust-quick-row" id="adjust-quick-row" role="group" aria-label="快速選擇積分">
+          <button class="adjust-quick-btn" type="button" data-adjust-quick="5">+5</button>
+          <button class="adjust-quick-btn" type="button" data-adjust-quick="10">+10</button>
+          <button class="adjust-quick-btn" type="button" data-adjust-quick="20">+20</button>
+          <button class="adjust-quick-btn" type="button" data-adjust-quick="50">+50</button>
+        </div>
+      </div>
+      <label class="field">
+        <span class="field-label">調整原因 *</span>
+        <textarea id="points-adjust-reason" rows="3" maxlength="120" required placeholder="例如：主動整理書包並完成複習"></textarea>
+        <span class="field-count" id="points-adjust-reason-count">0 / 120</span>
+      </label>
+      <div class="adjust-preview" id="points-adjust-preview" aria-live="polite"></div>
+      <p class="field-error" id="points-adjust-error" hidden></p>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" id="points-adjust-cancel" type="button">取消</button>
+        <button class="btn btn-primary" id="points-adjust-submit" type="submit">確認調整</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 <div class="sr-only" id="live" role="status" aria-live="polite"></div>
 
-<script src="/hub/hub.js?v=20261219-1" defer></script>
+<script src="/hub/hub.js?v=20261219-2" defer></script>
 </body>
 </html>

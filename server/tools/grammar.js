@@ -4,7 +4,7 @@ const { NODES, QUESTIONS } = require('./grammar-seed');
 const { createDrill, hkDate, shuffle } = require('../core/drill');
 const { parseCsv, parseImportText, csvCell } = require('../core/csv');
 
-function createGrammarTool({ rootDir, toolDir, db, saveData: storeSave, dataExists, auth }) {
+function createGrammarTool({ rootDir, toolDir, db, saveData: storeSave, dataExists, auth, points = null }) {
   const saveData = () => storeSave();
 
   function requireAuth(req, res) {
@@ -53,7 +53,8 @@ function createGrammarTool({ rootDir, toolDir, db, saveData: storeSave, dataExis
       correct_option: question.correct_option
     }),
     targetLabel: '語法點',
-    roundPrefix: 'GR_'
+    roundPrefix: 'GR_',
+    points
   });
 
   const grammar = drill.data;

@@ -349,11 +349,12 @@ const User = {
   },
 
   async recordProgress(char, charId, responseTime, correct) {
-    if (!this.current) return;
+    if (!this.current) return null;
     try {
-      await this.request('/progress', 'POST', { char, charId, responseTime, correct });
+      return await this.request('/progress', 'POST', { char, charId, responseTime, correct });
     } catch (e) {
       console.warn('記錄進度失敗:', e.message);
+      return null;
     }
   },
 
@@ -1466,7 +1467,7 @@ const Game = {
     const char = this.current.char;
     const words = this.current.words || [];
     const responseTime = Date.now() - this.startTime;
-    User.recordProgress(char, this.current.id, responseTime, true);
+    const progressPromise = User.recordProgress(char, this.current.id, responseTime, true);
     this._markTaskDone();
 
     // 錯過嘅字：喺後面（唔連續）重複多 1-2 次
@@ -1504,7 +1505,34 @@ const Game = {
     // 彈出正確結果（大字）——方框會保留喺下面，彈窗唔影響版面
     const cel = document.getElementById('celebration');
     const celChar = document.getElementById('celebration-char');
+    const celText = cel ? cel.querySelector('.celebration-text') : null;
     if (celChar) celChar.textContent = char;
+    if (celText) celText.textContent = '答對了！';
+    if (progressPromise && typeof progressPromise.then === 'function') {
+      progressPromise.then(res => {
+        if (!res) return;
+        const pts = Number(res.pointsAwarded) || 0;
+        if (pts > 0) {
+          const msg = `🎉 已真正掌握「${char}」，獲得 +${pts} 商城積分！`;
+          if (celText && this.current && this.current.char === char) {
+            celText.textContent = msg;
+          }
+          toast(msg);
+        } else if (!res.mastered && Number(res.minCorrect) > 0) {
+          const correctCount = Number(res.correctCount) || 0;
+          const minCorrect = Number(res.minCorrect) || 3;
+          const daysCount = Number(res.correctDaysCount) || 0;
+          const minDays = Number(res.minDays) || 2;
+          const hint = daysCount > 0 && minDays > 0 && correctCount >= minCorrect
+            ? `已拼對 ${correctCount}/${minCorrect} 次（${daysCount}/${minDays} 天）· 跨天達標可獲 +5 積分`
+            : `已拼對 ${correctCount}/${minCorrect} 次 · 跨天達標可獲 +5 積分`;
+          if (celText && this.current && this.current.char === char) {
+            celText.textContent = `答對了！${hint}`;
+          }
+          toast(hint);
+        }
+      }).catch(() => {});
+    }
     this._setTimer(() => {
       cel.classList.remove('hidden');
       this._setTimer(() => cel.classList.add('hidden'), 1700);

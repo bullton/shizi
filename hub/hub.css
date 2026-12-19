@@ -1511,6 +1511,21 @@ a.tool-card:hover {
   margin-top: 4px;
 }
 
+.formula-contrast {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid #c9dcd1;
+  border-radius: 10px;
+  background: var(--jade-soft);
+  color: #214e3d;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.formula-contrast strong {
+  color: var(--jade);
+}
+
 /* ===== Profile ===== */
 .profile-grid {
   display: grid;
@@ -1864,6 +1879,10 @@ a.tool-card:hover {
   width: min(440px, calc(100vw - 32px));
 }
 
+.dialog-lg {
+  width: min(680px, calc(100vw - 24px));
+}
+
 .dialog::backdrop {
   background: rgba(12, 24, 27, 0.46);
 }
@@ -2053,6 +2072,39 @@ a.tool-card:hover {
     radial-gradient(circle at 92% 18%, rgba(177, 64, 47, 0.08) 0%, transparent 42%),
     linear-gradient(135deg, #f3faf6 0%, #fbfcfa 62%, #f8f5ef 100%);
   box-shadow: var(--shadow);
+}
+
+.shop-rules-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 10px 14px;
+  border: 1px solid #c9dcd1;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.82);
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.shop-rules-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--jade-soft);
+  color: var(--jade);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.shop-rules-bar strong {
+  color: var(--jade);
+  font-variant-numeric: tabular-nums;
 }
 
 .shop-wallet-main {
@@ -2659,12 +2711,11 @@ a.tool-card:hover {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 14px;
+  padding: 0;
   border: 1px solid var(--line);
   border-radius: 14px;
   background: #fff;
-  text-align: left;
-  cursor: pointer;
+  overflow: hidden;
   transition: border-color 0.16s, box-shadow 0.16s, background 0.16s;
 }
 
@@ -2677,6 +2728,32 @@ a.tool-card:hover {
   border-color: var(--jade);
   background: var(--jade-soft);
   box-shadow: 0 0 0 2px rgba(47, 106, 86, 0.16);
+}
+
+.shop-member-select {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  padding: 14px 14px 10px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.shop-member-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 0 12px 12px;
+}
+
+.shop-member-actions .btn {
+  min-height: 44px;
+  padding: 6px 8px;
+  font-size: 12.5px;
+  white-space: nowrap;
 }
 
 .shop-member-top {
@@ -2860,6 +2937,291 @@ a.tool-card:hover {
   color: var(--amber);
   font-size: 12.5px;
   line-height: 1.5;
+}
+
+/* Ledger (積分明細) */
+.shop-ledger-filters {
+  margin-bottom: 14px;
+}
+
+.shop-ledger-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.shop-ledger-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 15px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: #fff;
+}
+
+.shop-ledger-row.is-earn {
+  border-left: 4px solid var(--jade);
+}
+
+.shop-ledger-row.is-spend {
+  border-left: 4px solid var(--seal);
+}
+
+.shop-ledger-row.is-adjust {
+  border-left: 4px solid #335c81;
+}
+
+.shop-ledger-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 72px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-soft);
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.shop-ledger-badge.is-earn {
+  border-color: #bcd6c9;
+  background: var(--jade-soft);
+  color: var(--jade);
+}
+
+.shop-ledger-badge.is-spend {
+  border-color: #e4bdb1;
+  background: var(--seal-soft);
+  color: var(--seal-dark);
+}
+
+.shop-ledger-badge.is-adjust {
+  border-color: #bfd2e4;
+  background: #edf4fa;
+  color: #254b6e;
+}
+
+.shop-ledger-main {
+  min-width: 0;
+}
+
+.shop-ledger-title {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.shop-ledger-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.shop-ledger-points {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.shop-ledger-points.is-pos {
+  color: var(--jade);
+}
+
+.shop-ledger-points.is-neg {
+  color: var(--seal);
+}
+
+.shop-ledger-points.is-zero {
+  color: var(--muted);
+}
+
+/* Pricing helper (商品定價換算助手) */
+.shop-cost-hint {
+  margin: -6px 0 14px;
+  padding: 10px 12px;
+  border: 1px solid #c9dcd1;
+  border-radius: 10px;
+  background: #f4faf6;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.shop-cost-hint.is-empty {
+  border-color: var(--line);
+  background: var(--surface-2);
+  color: var(--muted);
+}
+
+.shop-cost-hint strong {
+  color: var(--jade);
+  font-variant-numeric: tabular-nums;
+}
+
+.shop-cost-tier {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.shop-cost-tier.is-low {
+  background: #fcf1dc;
+  color: #9a5f0c;
+}
+
+.shop-cost-tier.is-ok {
+  background: var(--jade-soft);
+  color: var(--jade);
+}
+
+.shop-cost-tier.is-high {
+  background: #edf4fa;
+  color: #254b6e;
+}
+
+/* Member ledger dialog balance strip */
+.member-ledger-balance {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.member-ledger-stat {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.member-ledger-stat span {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.member-ledger-stat strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 16px;
+  color: var(--ink);
+}
+
+.member-ledger-stat.is-avail strong {
+  color: var(--jade);
+}
+
+.member-ledger-stat.is-neg strong {
+  color: var(--seal);
+}
+
+/* Points adjust dialog */
+.adjust-mode-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.adjust-mode-btn {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--ink-soft);
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.16s, border-color 0.16s, color 0.16s;
+}
+
+.adjust-mode-btn.is-active.is-earn {
+  border-color: var(--jade);
+  background: var(--jade-soft);
+  color: var(--jade);
+}
+
+.adjust-mode-btn.is-active.is-spend {
+  border-color: var(--seal);
+  background: var(--seal-soft);
+  color: var(--seal-dark);
+}
+
+.adjust-quick-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.adjust-quick-btn {
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.adjust-quick-btn:hover {
+  border-color: var(--ink-soft);
+  background: var(--paper-deep);
+}
+
+.adjust-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 4px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.adjust-preview strong {
+  font-size: 16px;
+  color: var(--jade);
+}
+
+.adjust-preview.is-warn {
+  border-color: #e4bdb1;
+  background: var(--seal-soft);
+  color: var(--seal-dark);
+}
+
+.adjust-preview.is-warn strong {
+  color: var(--seal-dark);
 }
 
 /* ===== Responsive ===== */
@@ -3057,6 +3419,21 @@ a.tool-card:hover {
 
   .shop-form-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .member-ledger-balance {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .shop-ledger-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 10px;
+  }
+
+  .shop-ledger-badge {
+    grid-column: 1 / -1;
+    justify-self: start;
+    min-width: 0;
   }
 
   .tool-grid {

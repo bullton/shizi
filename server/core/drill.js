@@ -1,5 +1,6 @@
 const { generateId } = require('./ids');
 const { listUsers, resolveUserIds } = require('./delegation');
+const { makeQuestionLabel } = require('./points');
 
 const HK_DATE = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Hong_Kong',
@@ -48,7 +49,8 @@ function createDrill({
   answerPayload,
   summaryQuestion,
   targetLabel = '項目',
-  roundPrefix = 'R_'
+  roundPrefix = 'R_',
+  points = null
 }) {
   const now = new Date().toISOString();
 
@@ -937,6 +939,7 @@ function createDrill({
       retryCount: new Map(),
       mastered: new Set(),
       wrong: new Map(),
+      pointsAwarded: 0,
       startedAt: Date.now()
     };
     const current = prepareCurrent(round);
@@ -959,13 +962,25 @@ function createDrill({
     const passStreak = task ? (task.pass_streak || 3) : (round.passStreak || 3);
     const practicedAt = new Date().toISOString();
     let taskMastery;
+    let pointsAwarded = 0;
     if (round.freePractice) {
       const record = findTaskMastery(userId, round.taskId, question.question_id);
       taskMastery = { box_level: record ? record.box_level || 0 : 0, becameMastered: false };
     } else {
-      updateMastery(userId, question, correct, passStreak, practicedAt);
+      const globalMastery = updateMastery(userId, question, correct, passStreak, practicedAt);
       taskMastery = updateTaskMastery(userId, round.taskId, question, correct, passStreak, practicedAt);
       if (taskMastery.becameMastered) round.mastered.add(question.question_id);
+      if (points && globalMastery.becameMastered) {
+        const awardRes = points.awardMastery({
+          userId,
+          toolId: key,
+          itemKey: question.question_id,
+          label: makeQuestionLabel(question, key),
+          at: practicedAt
+        });
+        pointsAwarded = awardRes.awarded;
+        round.pointsAwarded = (round.pointsAwarded || 0) + pointsAwarded;
+      }
     }
 
     round.answeredCount += 1;
@@ -1024,7 +1039,8 @@ function createDrill({
         total: round.queue.length,
         retryAdded,
         becameMastered: taskMastery.becameMastered,
-        boxLevel: taskMastery.box_level
+        boxLevel: taskMastery.box_level,
+        pointsAwarded
       }
     };
   }
@@ -1052,6 +1068,7 @@ function createDrill({
       retries: round.retries,
       freePractice: !!round.freePractice,
       newlyMastered: round.mastered.size,
+      pointsAwarded: round.pointsAwarded || 0,
       wrongQuestions
     };
   }

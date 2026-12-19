@@ -9,6 +9,7 @@ const { readTools } = require('./core/tools');
 const { buildRanking } = require('./core/ranking');
 const { listUsers } = require('./core/delegation');
 const { createShop } = require('./core/shop');
+const { createPoints } = require('./core/points');
 
 const rootDir = path.join(__dirname, '..');
 const legacyDataFile = path.join(rootDir, 'shizi-data.json');
@@ -30,17 +31,29 @@ const store = createStore(dataFile, {
   assignments: [],
   shopItems: [],
   shopRedemptions: [],
+  shopPointsLedger: [],
+  shopMeta: {},
   config: { aiToken: '' }
 });
 
 const auth = createAuth({ db: store.data, saveData: store.save });
+const points = createPoints({ db: store.data, saveData: store.save, rootDir });
 const toolModules = loadToolModules();
 const shop = createShop({
   rootDir,
   db: store.data,
   saveData: store.save,
-  toolModules
+  toolModules,
+  points
 });
+
+const poetryTool = toolModules.get('poetry');
+points.migrateLegacyMastery({
+  rootDir,
+  getPoemTitle: poetryTool && typeof poetryTool.getPoemTitle === 'function'
+    ? poetryTool.getPoemTitle
+    : null
+}).catch(error => console.warn('[points] 舊掌握紀錄遷移失敗：' + error.message));
 
 function loadToolModules() {
   const toolsDir = path.join(__dirname, 'tools');
@@ -55,7 +68,8 @@ function loadToolModules() {
       db: store.data,
       saveData: store.save,
       dataExists: store.exists,
-      auth
+      auth,
+      points
     }));
   }
   return modules;

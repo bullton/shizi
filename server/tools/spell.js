@@ -15,7 +15,7 @@ function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
 
-function createSpellTool({ rootDir, toolDir, db, saveData: storeSave, dataExists, auth }) {
+function createSpellTool({ rootDir, toolDir, db, saveData: storeSave, dataExists, auth, points = null }) {
   const saveData = () => storeSave();
 
   function requireAuth(req, res) {
@@ -101,7 +101,8 @@ function createSpellTool({ rootDir, toolDir, db, saveData: storeSave, dataExists
       meaning: question.meaning
     }),
     targetLabel: '主題',
-    roundPrefix: 'SP_'
+    roundPrefix: 'SP_',
+    points
   });
 
   const spell = drill.data;
@@ -260,6 +261,18 @@ function createSpellTool({ rootDir, toolDir, db, saveData: storeSave, dataExists
     }
 
     const now = new Date().toISOString();
+    let pointsAwarded = 0;
+    if (points && globalResult.becameMastered) {
+      const awardRes = points.awardMastery({
+        userId: user.id,
+        toolId: 'spell',
+        itemKey: question.question_id,
+        label: '掌握單詞「' + question.word + '」',
+        at: now
+      });
+      pointsAwarded = awardRes.awarded;
+    }
+
     spell.attempts.push({
       id: generateId(new Set(spell.attempts.map(item => item.id))),
       userId: user.id,
@@ -277,6 +290,7 @@ function createSpellTool({ rootDir, toolDir, db, saveData: storeSave, dataExists
         correct,
         becameMastered: taskResult ? taskResult.becameMastered : globalResult.becameMastered,
         boxLevel: taskResult ? taskResult.boxLevel : globalResult.boxLevel,
+        pointsAwarded,
         ...(correct || reveal ? { word: fullWord(question) } : {}),
         ...(reveal ? { revealed: true } : {}),
         taskProgress: task ? drill.taskProgress(task, user.id) : null

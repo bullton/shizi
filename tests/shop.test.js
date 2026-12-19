@@ -259,19 +259,38 @@ describe('Rewards Shop Full Integration Suite', () => {
     assert.equal(regB.json.role, 'user');
     kidBUser = regB.json;
 
-    // Earn points via POST /api/progress (1 point per distinct char)
-    // kidA: 40 distinct chars -> 40 earnedPoints
-    // kidB: 25 distinct chars -> 25 earnedPoints
+    // Sprint 2: Single-day POST /api/progress gives 0 shop points (anti-farming)
+    // kidA: 40 distinct chars (ranking combined=40, shop pointsAwarded=0)
+    // kidB: 25 distinct chars (ranking combined=25, shop pointsAwarded=0)
     const charsA = '一二三四五六七八九十甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥春夏秋冬東西南北';
     for (const ch of charsA) {
       const res = await kidA.post('/api/progress', { char: ch, responseTime: 1000, correct: true });
       assert.equal(res.status, 200);
+      assert.equal(res.json.pointsAwarded, 0);
     }
     const charsB = '日月火水木金土風雲雨雪電雷霜露霧山川河流湖海林森草';
     for (const ch of charsB) {
       const res = await kidB.post('/api/progress', { char: ch, responseTime: 1200, correct: true });
       assert.equal(res.status, 200);
+      assert.equal(res.json.pointsAwarded, 0);
     }
+
+    // Grant initial shop points via admin adjust API
+    const grantA = await admin.post('/api/platform/shop/admin/adjust', {
+      userId: kidAUser.id,
+      points: 40,
+      reason: '測試初始化積分 A'
+    });
+    assert.equal(grantA.status, 201);
+    assert.equal(grantA.json.balance.availablePoints, 40);
+
+    const grantB = await admin.post('/api/platform/shop/admin/adjust', {
+      userId: kidBUser.id,
+      points: 25,
+      reason: '測試初始化積分 B'
+    });
+    assert.equal(grantB.status, 201);
+    assert.equal(grantB.json.balance.availablePoints, 25);
   });
 
   after(async () => {
@@ -282,6 +301,7 @@ describe('Rewards Shop Full Integration Suite', () => {
   it('rejects all unauthenticated requests to /api/platform/shop/* with 401', async () => {
     const endpoints = [
       ['GET', '/api/platform/shop/summary'],
+      ['GET', '/api/platform/shop/ledger'],
       ['POST', '/api/platform/shop/redeem'],
       ['POST', '/api/platform/shop/redemptions/1/cancel'],
       ['GET', '/api/platform/shop/admin/items'],
@@ -290,7 +310,8 @@ describe('Rewards Shop Full Integration Suite', () => {
       ['PUT', '/api/platform/shop/admin/items/1'],
       ['DELETE', '/api/platform/shop/admin/items/1'],
       ['GET', '/api/platform/shop/admin/redemptions'],
-      ['POST', '/api/platform/shop/admin/redemptions/1/fulfill']
+      ['POST', '/api/platform/shop/admin/redemptions/1/fulfill'],
+      ['POST', '/api/platform/shop/admin/adjust']
     ];
     for (const [method, urlPath] of endpoints) {
       const res = await anon.request(method, urlPath, method === 'GET' || method === 'DELETE' ? {} : { body: {} });
@@ -306,29 +327,48 @@ describe('Rewards Shop Full Integration Suite', () => {
       ['PUT', '/api/platform/shop/admin/items/1'],
       ['DELETE', '/api/platform/shop/admin/items/1'],
       ['GET', '/api/platform/shop/admin/redemptions'],
-      ['POST', '/api/platform/shop/admin/redemptions/1/fulfill']
+      ['POST', '/api/platform/shop/admin/redemptions/1/fulfill'],
+      ['POST', '/api/platform/shop/admin/adjust']
     ];
     for (const [method, urlPath] of adminEndpoints) {
       const res = await kidA.request(method, urlPath, method === 'GET' || method === 'DELETE' ? {} : { body: {} });
       assert.equal(res.status, 403, `Expected 403 for student ${method} ${urlPath}`);
     }
+
+    // Student cannot inspect another student's ledger
+    const crossLedger = await kidA.get(`/api/platform/shop/ledger?userId=${kidBUser.id}`);
+    assert.equal(crossLedger.status, 403);
   });
 
-  it('hides adminPendingCount from regular student summary and exposes it to admin', async () => {
+  it('hides adminPendingCount from regular student summary, exposes it to admin, and returns Sprint 2 rules', async () => {
+    const expectedRules = {
+      masteryQuestionPoints: 5,
+      masteryCharPoints: 5,
+      masteryPoemPoints: 30,
+      shiziMinCorrect: 3,
+      shiziMinDays: 2
+    };
+
     const studentSummary = await kidA.get('/api/platform/shop/summary');
     assert.equal(studentSummary.status, 200);
     assert.equal('adminPendingCount' in studentSummary.json, false);
+    assert.deepEqual(studentSummary.json.rules, expectedRules);
 
     const adminSummary = await admin.get('/api/platform/shop/summary');
     assert.equal(adminSummary.status, 200);
     assert.equal(typeof adminSummary.json.adminPendingCount, 'number');
+    assert.deepEqual(adminSummary.json.rules, expectedRules);
   });
 
-  it('seeds 6 example items once and avoids duplicates on subsequent seed calls', async () => {
+  it('seeds 6 example items once with Sprint 2 tiered pricing and avoids duplicates on subsequent seed calls', async () => {
     const first = await admin.post('/api/platform/shop/admin/items/seed');
     assert.equal(first.status, 201);
     assert.equal(first.json.added, 6);
     assert.equal(first.json.items.length, 6);
+    assert.deepEqual(
+      first.json.items.map(i => i.cost),
+      [80, 100, 160, 320, 400, 650]
+    );
 
     const second = await admin.post('/api/platform/shop/admin/items/seed');
     assert.equal(second.status, 201);
@@ -649,7 +689,7 @@ describe('Rewards Shop Full Integration Suite', () => {
     assert.equal(snap.itemCategory, '活動');
     assert.equal(snap.cost, 8);
 
-    // Delete user kidB -> cleans up kidB's shopRedemptions
+    // Delete user kidB -> cleans up kidB's shopRedemptions and shopPointsLedger
     const delUserRes = await admin.del(`/api/admin/user/${kidBUser.id}`);
     assert.equal(delUserRes.status, 200);
 
@@ -658,6 +698,18 @@ describe('Rewards Shop Full Integration Suite', () => {
     assert.equal(
       allRedemptionsAfterUserDel.json.redemptions.some(r => String(r.userId) === String(kidBUser.id)),
       false
+    );
+
+    const persistedAfterUserDel = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+    assert.ok(Array.isArray(persistedAfterUserDel.shopPointsLedger));
+    assert.equal(
+      persistedAfterUserDel.shopPointsLedger.some(e => String(e.userId) === String(kidBUser.id)),
+      false,
+      'Expected kidB entries to be removed from shopPointsLedger'
+    );
+    assert.ok(
+      persistedAfterUserDel.shopPointsLedger.some(e => String(e.userId) === String(kidAUser.id)),
+      'Expected kidA entries to remain in shopPointsLedger'
     );
 
     // Confirm admin still exists and kidA's records remain intact

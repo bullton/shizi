@@ -1,8 +1,12 @@
 const { jsonResponse, parseBody } = require('./http');
 const { generateId } = require('./ids');
-const { readTools } = require('./tools');
-const { buildRanking } = require('./ranking');
 const { listUsers } = require('./delegation');
+const {
+  createPoints,
+  MASTERY_POINTS,
+  SHIZI_MIN_CORRECT,
+  SHIZI_MIN_DAYS
+} = require('./points');
 
 const SHOP_CATEGORIES = ['特權', '零食', '玩具', '活動', '其他'];
 
@@ -11,34 +15,34 @@ const SEED_ITEMS = [
     name: '看動畫 30 分鐘',
     icon: '🎬',
     category: '特權',
-    cost: 20,
+    cost: 80,
     stock: null,
     description: '完成當日作業後，可自選喜愛的動畫觀看 30 分鐘。',
     sortOrder: 10
   },
   {
-    name: '自選一次晚餐菜單',
-    icon: '🍕',
-    category: '特權',
-    cost: 40,
-    stock: null,
-    description: '決定家裡一頓晚餐的主菜或餐廳。',
-    sortOrder: 20
-  },
-  {
     name: '雪糕／小甜品一份',
     icon: '🍦',
     category: '零食',
-    cost: 25,
+    cost: 100,
     stock: 5,
     description: '兌換一份自己喜歡的雪糕或健康小甜品。',
+    sortOrder: 20
+  },
+  {
+    name: '自選一次晚餐菜單',
+    icon: '🍕',
+    category: '特權',
+    cost: 160,
+    stock: null,
+    description: '決定家裡一頓晚餐的主菜或餐廳。',
     sortOrder: 30
   },
   {
     name: '挑選一本課外書',
     icon: '📚',
     category: '玩具',
-    cost: 80,
+    cost: 320,
     stock: 3,
     description: '到書店或網上挑選一本喜愛的繪本或故事書。',
     sortOrder: 40
@@ -47,7 +51,7 @@ const SEED_ITEMS = [
     name: '週末公園／遊樂場出遊',
     icon: '🚲',
     category: '活動',
-    cost: 100,
+    cost: 400,
     stock: 2,
     description: '週末由家長陪同到指定公園或遊樂場玩樂半天。',
     sortOrder: 50
@@ -56,7 +60,7 @@ const SEED_ITEMS = [
     name: '神秘小禮物盒',
     icon: '🎁',
     category: '玩具',
-    cost: 150,
+    cost: 650,
     stock: 2,
     description: '家長準備的一份驚喜小玩具或文具禮盒。',
     sortOrder: 60
@@ -176,40 +180,13 @@ async function readJsonBody(req) {
   return body;
 }
 
-function createShop({ rootDir, db, saveData, toolModules }) {
+function createShop({ rootDir, db, saveData, toolModules, points }) {
   if (!Array.isArray(db.shopItems)) db.shopItems = [];
   if (!Array.isArray(db.shopRedemptions)) db.shopRedemptions = [];
+  const pointsEngine = points || createPoints({ db, saveData, rootDir });
 
-  function buildEarnedMap() {
-    const ranking = buildRanking({
-      db,
-      tools: readTools(rootDir),
-      modules: toolModules
-    });
-    const map = new Map();
-    for (const row of ranking) {
-      map.set(String(row.userId), Math.max(0, Math.round(Number(row.combined) || 0)));
-    }
-    return map;
-  }
-
-  function getBalanceForUser(userId, earnedMap) {
-    const key = String(userId);
-    const map = earnedMap || buildEarnedMap();
-    const earnedPoints = map.has(key) ? map.get(key) : 0;
-    let spentPoints = 0;
-    let pendingCount = 0;
-    for (const r of db.shopRedemptions) {
-      if (String(r.userId) !== key) continue;
-      if (r.status !== 'cancelled') {
-        spentPoints += Math.max(0, Math.round(Number(r.cost) || 0));
-      }
-      if (r.status === 'pending') {
-        pendingCount += 1;
-      }
-    }
-    const availablePoints = Math.max(0, earnedPoints - spentPoints);
-    return { earnedPoints, spentPoints, availablePoints, pendingCount };
+  function getBalanceForUser(userId) {
+    return pointsEngine.getBalance(userId);
   }
 
   function countAllPending() {
@@ -229,6 +206,13 @@ function createShop({ rootDir, db, saveData, toolModules }) {
     if (pathname === '/api/platform/shop/summary' && method === 'GET') {
       const payload = {
         balance: getBalanceForUser(user.id),
+        rules: {
+          masteryQuestionPoints: MASTERY_POINTS.grammar,
+          masteryCharPoints: MASTERY_POINTS.shizi,
+          masteryPoemPoints: MASTERY_POINTS.poetry,
+          shiziMinCorrect: SHIZI_MIN_CORRECT,
+          shiziMinDays: SHIZI_MIN_DAYS
+        },
         categories: [...SHOP_CATEGORIES],
         items: sortItems(db.shopItems.filter(i => i.enabled === true)),
         myRedemptions: sortRedemptions(
@@ -239,6 +223,34 @@ function createShop({ rootDir, db, saveData, toolModules }) {
         payload.adminPendingCount = countAllPending();
       }
       jsonResponse(res, 200, payload);
+      return;
+    }
+
+    // 1b. GET /api/platform/shop/ledger
+    if (pathname === '/api/platform/shop/ledger' && method === 'GET') {
+      const allowedKinds = new Set(['all', 'earn', 'spend', 'adjust']);
+      const kind = allowedKinds.has(query.kind) ? query.kind : 'all';
+      const limit = query.limit;
+      let targetId = user.id;
+
+      if (query.userId !== undefined && query.userId !== '') {
+        if (user.role !== 'admin' && String(query.userId) !== String(user.id)) {
+          jsonResponse(res, 403, { error: '沒有權限查看他人積分明細' });
+          return;
+        }
+        const targetUser = (db.users || []).find(u => String(u.id) === String(query.userId));
+        if (!targetUser) {
+          jsonResponse(res, 404, { error: '用戶不存在' });
+          return;
+        }
+        targetId = targetUser.id;
+      }
+
+      jsonResponse(res, 200, {
+        userId: targetId,
+        balance: pointsEngine.getBalance(targetId),
+        transactions: pointsEngine.getTransactions(targetId, { kind, limit })
+      });
       return;
     }
 
@@ -560,7 +572,6 @@ function createShop({ rootDir, db, saveData, toolModules }) {
 
         const users = listUsers(db);
         const userMap = new Map(users.map(u => [String(u.id), u]));
-        const earnedMap = buildEarnedMap();
 
         const balances = users.map(u => ({
           id: u.id,
@@ -568,7 +579,7 @@ function createShop({ rootDir, db, saveData, toolModules }) {
           nickname: u.nickname,
           avatar: u.avatar,
           role: u.role,
-          ...getBalanceForUser(u.id, earnedMap)
+          ...getBalanceForUser(u.id)
         }));
 
         const pendingCount = countAllPending();
@@ -632,6 +643,55 @@ function createShop({ rootDir, db, saveData, toolModules }) {
 
         await saveData();
         jsonResponse(res, 200, { redemption });
+        return;
+      }
+
+      // 11. POST /api/platform/shop/admin/adjust
+      if (pathname === '/api/platform/shop/admin/adjust' && method === 'POST') {
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch {
+          jsonResponse(res, 400, { error: '無效的請求' });
+          return;
+        }
+
+        const targetUser = (db.users || []).find(u => String(u.id) === String(body.userId));
+        if (!targetUser) {
+          jsonResponse(res, 404, { error: '用戶不存在' });
+          return;
+        }
+
+        const pointsVal = body.points;
+        if (typeof pointsVal !== 'number' || !Number.isInteger(pointsVal) || pointsVal === 0 || pointsVal < -100000 || pointsVal > 100000) {
+          jsonResponse(res, 400, { error: '調整積分須為 -100,000 至 100,000 的非零整數' });
+          return;
+        }
+
+        const reasonRaw = body.reason;
+        if (typeof reasonRaw !== 'string') {
+          jsonResponse(res, 400, { error: '請填寫 1 至 120 字的調整原因' });
+          return;
+        }
+        const reason = reasonRaw.trim();
+        if (reason.length < 1 || reason.length > 120) {
+          jsonResponse(res, 400, { error: '請填寫 1 至 120 字的調整原因' });
+          return;
+        }
+
+        const result = pointsEngine.adjustPoints({
+          userId: targetUser.id,
+          points: pointsVal,
+          reason,
+          adminId: user.id
+        });
+        if (result.error) {
+          jsonResponse(res, 400, { error: result.error });
+          return;
+        }
+
+        await saveData();
+        jsonResponse(res, 201, { entry: result.entry, balance: result.balance });
         return;
       }
     }

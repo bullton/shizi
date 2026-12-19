@@ -567,6 +567,12 @@
     if (feedback.boxLevel === 3) mastery = '這個類別已掌握';
     else if (feedback.becameMastered) mastery = '剛剛掌握了這道題';
     else if (feedback.taskProgress) mastery = '任務進度 ' + fmtInt(feedback.taskProgress.mastered) + ' / ' + fmtInt(feedback.taskProgress.total);
+    const ptsAwarded = Number(feedback.pointsAwarded) || 0;
+    if (feedback.correct && ptsAwarded > 0) {
+      mastery = mastery
+        ? mastery + '（商城積分 +' + fmtInt(ptsAwarded) + '）'
+        : '獲得商城積分 +' + fmtInt(ptsAwarded);
+    }
 
     els.dock.hidden = false;
     els.dock.className = 'answer-dock ' + (feedback.correct ? 'is-correct' : 'is-wrong');
@@ -663,18 +669,31 @@
     els.summarySub.textContent = summary.task
       ? (summary.freePractice ? '任務「' + summary.task.task_name + '」本輪為自由練習，不計入掌握。' : '任務「' + summary.task.task_name + '」的進度已更新。')
       : '錯題已記錄，下次練習會優先回來。';
-    els.summaryStats.innerHTML = [
+    const ptsAwarded = Number(summary.pointsAwarded) || 0;
+    const summaryStatItems = [
       ['答對', summary.correct + ' / ' + summary.answered],
       ['正確率', fmtPct(summary.accuracy) + '%'],
       ['新掌握', fmtInt(summary.newlyMastered)],
       ['重試次數', fmtInt(summary.retries)]
-    ].map(item => '<div class="summary-stat"><strong>' + esc(item[1]) + '</strong><span>' + esc(item[0]) + '</span></div>').join('');
+    ].map(item => '<div class="summary-stat"><strong>' + esc(item[1]) + '</strong><span>' + esc(item[0]) + '</span></div>');
+    if (ptsAwarded > 0) {
+      summaryStatItems.push(
+        '<div class="summary-stat" style="grid-column:1 / -1;background:#e5efe9;color:#2f6a56">' +
+          '<strong>+' + esc(fmtInt(ptsAwarded)) + '</strong>' +
+          '<span>本次獲得商城積分</span>' +
+        '</div>'
+      );
+    }
+    els.summaryStats.innerHTML = summaryStatItems.join('');
 
+    const pointsHint = (ptsAwarded === 0 && !summary.freePractice)
+      ? '<p class="summary-points-hint" style="margin:10px 0 0;color:var(--ink-soft,#5d6d70);font-size:12.5px;text-align:center">跨天連續答對達標掌握後，每題可獲 +5 商城積分</p>'
+      : '';
     if (summary.task) {
       els.summaryProgress.innerHTML = '<div class="task-progress"><div class="task-progress-bar"><span style="width:' + Math.max(0, Math.min(100, Number(summary.task.progress) || 0)) + '%"></span></div>' +
-        '<div class="task-progress-row"><span>任務已掌握 ' + fmtInt(summary.task.mastered) + ' / ' + fmtInt(summary.task.total) + '</span><span>' + fmtPct(summary.task.progress) + '%</span></div></div>';
+        '<div class="task-progress-row"><span>任務已掌握 ' + fmtInt(summary.task.mastered) + ' / ' + fmtInt(summary.task.total) + '</span><span>' + fmtPct(summary.task.progress) + '%</span></div></div>' + pointsHint;
     } else {
-      els.summaryProgress.innerHTML = '';
+      els.summaryProgress.innerHTML = pointsHint;
     }
 
     const wrong = summary.wrongQuestions || [];

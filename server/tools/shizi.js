@@ -2,8 +2,9 @@ const path = require('path');
 const { jsonResponse, parseBody } = require('../core/http');
 const { generateId } = require('../core/ids');
 const { resolveUserIds } = require('../core/delegation');
+const { hkDate, isShiziMastered, SHIZI_MIN_CORRECT, SHIZI_MIN_DAYS } = require('../core/points');
 
-function createShiziTool({ rootDir, toolDir, db, saveData: storeSave, dataExists, auth }) {
+function createShiziTool({ rootDir, toolDir, db, saveData: storeSave, dataExists, auth, points = null }) {
   const saveData = () => storeSave();
   const requireAuth = (req) => auth.requireAuth(req);
   const hashPassword = auth.hashPassword;
@@ -150,6 +151,7 @@ function shiziRanks() {
     nickname: user.nickname || user.username,
     avatar: user.avatar || null,
     charsKnown: 0,
+    charsMastered: 0,
     totalAttempts: 0,
     avgTimeSum: 0,
     attemptCount: 0,
@@ -163,6 +165,7 @@ function shiziRanks() {
     const row = byId.get(String(progress.userId));
     if (!row) return;
     row.charsKnown += 1;
+    if (isShiziMastered(progress)) row.charsMastered += 1;
     row.totalAttempts += progress.attempts || 0;
     row.avgTimeSum += progress.avgTime || 0;
   });
@@ -190,6 +193,7 @@ function shiziRanks() {
         nickname: row.nickname,
         avatar: row.avatar,
         charsKnown: row.charsKnown,
+        charsMastered: row.charsMastered,
         score: row.charsKnown,
         attempts,
         accuracy: row.attemptCount > 0
@@ -572,17 +576,23 @@ async function handleAPI(req, res, parsedUrl) {
       });
 
       // Update or create progress
-      const existingIdx = db.progress.findIndex(p => p.userId === u.id && p.char === char);
+      let p;
+      const existingIdx = db.progress.findIndex(item => item.userId === u.id && item.char === char);
       if (existingIdx >= 0) {
-        const p = db.progress[existingIdx];
-        p.attempts = (p.attempts || 0) + 1;
+        p = db.progress[existingIdx];
+        const prevAttempts = p.attempts || 0;
+        p.correctCount = typeof p.correctCount === 'number' ? p.correctCount : prevAttempts;
+        p.correctDays = Array.isArray(p.correctDays)
+          ? p.correctDays
+          : (p.lastPracticed ? [hkDate(p.lastPracticed)].filter(Boolean) : []);
+        p.attempts = prevAttempts + 1;
         p.totalTime = (p.totalTime || 0) + (responseTime || 0);
         p.avgTime = p.totalTime / p.attempts;
         p.bestTime = p.bestTime ? Math.min(p.bestTime, responseTime || 0) : (responseTime || 0);
         p.lastPracticed = now;
       } else {
-        db.progress.push({
-          id: generateId(new Set(db.progress.map(p => p.id))),
+        p = {
+          id: generateId(new Set(db.progress.map(item => item.id))),
           userId: u.id,
           char,
           charId: charId || null,
@@ -590,12 +600,44 @@ async function handleAPI(req, res, parsedUrl) {
           totalTime: responseTime || 0,
           avgTime: responseTime || 0,
           bestTime: responseTime || 0,
+          correctCount: 0,
+          correctDays: [],
+          masteredAt: null,
           lastPracticed: now
-        });
+        };
+        db.progress.push(p);
       }
 
-      saveData(db);
-      jsonResponse(res, 200, { success: true });
+      let pointsAwarded = 0;
+      if (correct) {
+        p.correctCount += 1;
+        const day = hkDate(now);
+        if (day && !p.correctDays.includes(day)) p.correctDays.push(day);
+        if (isShiziMastered(p)) {
+          if (!p.masteredAt) p.masteredAt = now;
+          if (points) {
+            const awardRes = points.awardMastery({
+              userId: u.id,
+              toolId: 'shizi',
+              itemKey: char,
+              label: '掌握漢字「' + char + '」',
+              at: now
+            });
+            pointsAwarded = awardRes.awarded;
+          }
+        }
+      }
+
+      await saveData(db);
+      jsonResponse(res, 200, {
+        success: true,
+        mastered: isShiziMastered(p),
+        pointsAwarded,
+        correctCount: p.correctCount,
+        correctDaysCount: p.correctDays.length,
+        minCorrect: SHIZI_MIN_CORRECT,
+        minDays: SHIZI_MIN_DAYS
+      });
     } catch (e) {
       jsonResponse(res, 500, { error: '記錄失敗' });
     }
@@ -1245,6 +1287,7 @@ async function handleAPI(req, res, parsedUrl) {
     if (Array.isArray(db.shopRedemptions)) {
       db.shopRedemptions = db.shopRedemptions.filter(r => String(r.userId) !== String(userId));
     }
+    if (points) points.removeUser(userId);
     await saveData(db);
     jsonResponse(res, 200, { success: true });
     return;

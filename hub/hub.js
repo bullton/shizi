@@ -176,7 +176,17 @@
     redeemingItem: null,
     editingShopItemId: null,
     handlingOrder: null,
-    shopSeeding: false
+    shopSeeding: false,
+    shopLedger: null,
+    shopLedgerKind: 'all',
+    shopLedgerLoading: false,
+    shopLedgerBalance: null,
+    memberLedgerUser: null,
+    memberLedgerKind: 'all',
+    memberLedgerData: null,
+    memberLedgerLoading: false,
+    adjustingMember: null,
+    adjustMode: 'add'
   };
 
   const els = {
@@ -242,6 +252,7 @@
     shopItemIconPreview: document.getElementById('shop-item-icon-preview'),
     shopItemCategory: document.getElementById('shop-item-category'),
     shopItemCost: document.getElementById('shop-item-cost'),
+    shopItemCostHint: document.getElementById('shop-item-cost-hint'),
     shopItemStock: document.getElementById('shop-item-stock'),
     shopItemSort: document.getElementById('shop-item-sort'),
     shopItemDesc: document.getElementById('shop-item-desc'),
@@ -259,6 +270,22 @@
     orderHandleNoteCount: document.getElementById('order-handle-note-count'),
     orderHandleError: document.getElementById('order-handle-error'),
     orderHandleSubmit: document.getElementById('order-handle-submit'),
+    memberLedgerDialog: document.getElementById('member-ledger-dialog'),
+    memberLedgerTitle: document.getElementById('member-ledger-title'),
+    memberLedgerSummary: document.getElementById('member-ledger-summary'),
+    memberLedgerFilters: document.getElementById('member-ledger-filters'),
+    memberLedgerBody: document.getElementById('member-ledger-body'),
+    pointsAdjustDialog: document.getElementById('points-adjust-dialog'),
+    pointsAdjustTitle: document.getElementById('points-adjust-title'),
+    pointsAdjustSummary: document.getElementById('points-adjust-summary'),
+    pointsAdjustForm: document.getElementById('points-adjust-form'),
+    pointsAdjustAmount: document.getElementById('points-adjust-amount'),
+    adjustQuickRow: document.getElementById('adjust-quick-row'),
+    pointsAdjustReason: document.getElementById('points-adjust-reason'),
+    pointsAdjustReasonCount: document.getElementById('points-adjust-reason-count'),
+    pointsAdjustPreview: document.getElementById('points-adjust-preview'),
+    pointsAdjustError: document.getElementById('points-adjust-error'),
+    pointsAdjustSubmit: document.getElementById('points-adjust-submit'),
     toast: document.getElementById('toast'),
     live: document.getElementById('live')
   };
@@ -267,6 +294,8 @@
   let toastTimer = null;
   let lastSync = 0;
   let shopOrdersReqId = 0;
+  let shopLedgerReqId = 0;
+  let memberLedgerReqId = 0;
 
   /* ===== Utilities ===== */
   function $(selector, root) {
@@ -453,14 +482,29 @@
     }
   }
 
+  function getShopRules() {
+    const r = state.shopSummary && state.shopSummary.rules ? state.shopSummary.rules : null;
+    return {
+      masteryQuestionPoints: (r && Number(r.masteryQuestionPoints) > 0) ? Number(r.masteryQuestionPoints) : 5,
+      masteryCharPoints: (r && Number(r.masteryCharPoints) > 0) ? Number(r.masteryCharPoints) : 5,
+      masteryPoemPoints: (r && Number(r.masteryPoemPoints) > 0) ? Number(r.masteryPoemPoints) : 30,
+      shiziMinCorrect: (r && Number(r.shiziMinCorrect) > 0) ? Number(r.shiziMinCorrect) : 3,
+      shiziMinDays: (r && Number(r.shiziMinDays) > 0) ? Number(r.shiziMinDays) : 2
+    };
+  }
+
   function getShopBalance() {
     const b = state.shopSummary && state.shopSummary.balance ? state.shopSummary.balance : null;
     const earned = b ? Number(b.earnedPoints) || 0 : (Number(myRankingRow() && myRankingRow().combined) || 0);
+    const mastery = b && typeof b.masteryPoints === 'number' ? Number(b.masteryPoints) || 0 : earned;
+    const adjust = b && typeof b.adjustPoints === 'number' ? Number(b.adjustPoints) || 0 : 0;
     const spent = b ? Number(b.spentPoints) || 0 : 0;
     const available = b ? Number(b.availablePoints) || 0 : Math.max(0, earned - spent);
     const pendingCount = b ? Number(b.pendingCount) || 0 : 0;
     return {
       earnedPoints: earned,
+      masteryPoints: mastery,
+      adjustPoints: adjust,
       spentPoints: spent,
       availablePoints: available,
       pendingCount: pendingCount
@@ -479,6 +523,8 @@
 
   function resetShopState() {
     shopOrdersReqId += 1;
+    shopLedgerReqId += 1;
+    memberLedgerReqId += 1;
     state.shopSummary = null;
     state.shopTab = 'browse';
     state.shopCategory = 'all';
@@ -496,6 +542,16 @@
     state.editingShopItemId = null;
     state.handlingOrder = null;
     state.shopSeeding = false;
+    state.shopLedger = null;
+    state.shopLedgerKind = 'all';
+    state.shopLedgerLoading = false;
+    state.shopLedgerBalance = null;
+    state.memberLedgerUser = null;
+    state.memberLedgerKind = 'all';
+    state.memberLedgerData = null;
+    state.memberLedgerLoading = false;
+    state.adjustingMember = null;
+    state.adjustMode = 'add';
   }
 
   function closeAllDialogs() {
@@ -504,7 +560,9 @@
       els.confirmDialog,
       els.redeemDialog,
       els.shopItemDialog,
-      els.orderHandleDialog
+      els.orderHandleDialog,
+      els.memberLedgerDialog,
+      els.pointsAdjustDialog
     ].forEach(closeDialog);
   }
 
@@ -1064,6 +1122,7 @@
   }
 
   function formulaPanelHTML() {
+    const rules = getShopRules();
     return '<section class="panel">' +
       '<div class="panel-head"><h2 class="panel-title">積分方式</h2></div>' +
       '<ol class="formula-list">' +
@@ -1078,6 +1137,7 @@
         '<li>綜合積分 = 各工具積分直接相加，不再換算百分位。</li>' +
       '</ol>' +
       '<p class="panel-note">工具榜仍按各自規則排序：識字樂看字數 → 正確率 → 速度；文法花園看掌握率 → 做題量 → 正確率 → 速度；英文拆拆拆、成語天地、句子重組、數學計算、常識問答與古詩詞看掌握數 → 做題量 → 正確率 → 速度。速度只影響工具內同分名次。</p>' +
+      '<p class="formula-contrast"><strong>與積分商城的區別：</strong>綜合排名反映當下學習掌握數；積分商城採用「掌握本位獎勵制」（每掌握 1 題／字 <strong>+' + fmtInt(rules.masteryQuestionPoints) + ' 分</strong>、背默掌握整首古詩 <strong>+' + fmtInt(rules.masteryPoemPoints) + ' 分</strong>，複習答錯不倒扣且不重複發分）。</p>' +
       '</section>';
   }
 
@@ -1560,20 +1620,26 @@
       ? '<div class="shop-member-grid">' + balances.map(function (member) {
         const selected = String(state.shopOrderUserId) === String(member.id);
         const pending = Number(member.pendingCount) || 0;
-        return '<button class="shop-member-card' + (selected ? ' is-selected' : '') + '" type="button" data-shop-filter-user="' + esc(member.id) + '" aria-pressed="' + selected + '">' +
-          '<div class="shop-member-top">' +
-            avatarHTML(member, 'sm') +
-            '<div class="shop-member-name">' +
-              '<strong>' + esc(member.nickname || member.username) + '</strong>' +
-              '<span>@' + esc(member.username) + ' · ' + roleLabel(member.role) + '</span>' +
+        return '<article class="shop-member-card' + (selected ? ' is-selected' : '') + '">' +
+          '<button class="shop-member-select" type="button" data-shop-filter-user="' + esc(member.id) + '" aria-pressed="' + selected + '">' +
+            '<div class="shop-member-top">' +
+              avatarHTML(member, 'sm') +
+              '<div class="shop-member-name">' +
+                '<strong>' + esc(member.nickname || member.username) + '</strong>' +
+                '<span>@' + esc(member.username) + ' · ' + roleLabel(member.role) + '</span>' +
+              '</div>' +
+              (pending > 0 ? '<span class="shop-pill is-amber">待 ' + fmtInt(pending) + '</span>' : '') +
             '</div>' +
-            (pending > 0 ? '<span class="shop-pill is-amber">待 ' + fmtInt(pending) + '</span>' : '') +
+            '<div class="shop-member-nums">' +
+              '<span>可用 <strong>' + fmtInt(member.availablePoints) + '</strong> 分</span>' +
+              '<span>累計 ' + fmtInt(member.earnedPoints) + ' · 已用 ' + fmtInt(member.spentPoints) + '</span>' +
+            '</div>' +
+          '</button>' +
+          '<div class="shop-member-actions">' +
+            '<button class="btn btn-ghost" type="button" data-shop-member-ledger="' + esc(member.id) + '">流水明細</button>' +
+            '<button class="btn btn-ghost" type="button" data-shop-member-adjust="' + esc(member.id) + '">獎懲調整</button>' +
           '</div>' +
-          '<div class="shop-member-nums">' +
-            '<span>可用 <strong>' + fmtInt(member.availablePoints) + '</strong> 分</span>' +
-            '<span>累計 ' + fmtInt(member.earnedPoints) + ' · 已用 ' + fmtInt(member.spentPoints) + '</span>' +
-          '</div>' +
-        '</button>';
+        '</article>';
       }).join('') + '</div>'
       : '';
 
@@ -1664,8 +1730,84 @@
       '</section>';
   }
 
+  function shopLedgerBadgeLabel(tx) {
+    if (tx && tx.toolLabel) return String(tx.toolLabel);
+    if (tx && tx.type === 'adjust') return '家長調整';
+    if (tx && (tx.type === 'redeem' || tx.type === 'refund' || tx.kind === 'spend')) return '積分商城';
+    if (tx && tx.toolId) return toolName(tx.toolId);
+    if (tx && tx.kind === 'adjust') return '家長調整';
+    return '掌握獎勵';
+  }
+
+  function shopLedgerBadgeKind(tx) {
+    if (tx && (tx.kind === 'adjust' || tx.type === 'adjust')) return 'adjust';
+    if (tx && (tx.kind === 'spend' || tx.type === 'redeem')) return 'spend';
+    return 'earn';
+  }
+
+  function shopLedgerFilterChipsHTML(activeKind, attrName) {
+    const opts = [
+      ['all', '全部'],
+      ['earn', '掌握賺取'],
+      ['spend', '兌換消費'],
+      ['adjust', '家長調整']
+    ];
+    return opts.map(function (opt) {
+      const active = activeKind === opt[0];
+      return '<button class="shop-chip' + (active ? ' is-active' : '') + '" type="button" ' + attrName + '="' + opt[0] + '" aria-pressed="' + active + '">' + opt[1] + '</button>';
+    }).join('');
+  }
+
+  function shopLedgerRowsHTML(transactions, currentKind, isMemberDialog) {
+    if (!Array.isArray(transactions) || !transactions.length) {
+      if (currentKind && currentKind !== 'all') {
+        return emptyHTML('沒有符合此類型的紀錄', '試試切換為「全部」查看完整積分變動。');
+      }
+      return emptyHTML(
+        isMemberDialog ? '這位成員還沒有積分變動紀錄' : '還沒有積分變動紀錄',
+        '還沒有積分變動紀錄，跨天鞏固掌握題目即可獲得 +' + fmtInt(getShopRules().masteryQuestionPoints) + ' 分獎勵！'
+      );
+    }
+    return '<div class="shop-ledger-list">' + transactions.map(function (tx) {
+      const badgeKind = shopLedgerBadgeKind(tx);
+      const badgeText = shopLedgerBadgeLabel(tx);
+      const pts = Number(tx.points) || 0;
+      const ptsCls = pts > 0 ? 'is-pos' : (pts < 0 ? 'is-neg' : 'is-zero');
+      const ptsText = (pts > 0 ? '+' : '') + fmtInt(pts) + ' 分';
+      const statusSuffix = tx.status === 'pending' ? ' · 待兌現'
+        : tx.status === 'cancelled' ? ' · 已取消退回'
+          : tx.status === 'fulfilled' ? ' · 已兌現' : '';
+      return '<article class="shop-ledger-row is-' + badgeKind + '">' +
+        '<span class="shop-ledger-badge is-' + badgeKind + '">' + esc(badgeText) + '</span>' +
+        '<div class="shop-ledger-main">' +
+          '<p class="shop-ledger-title">' + esc(tx.label || badgeText) + '</p>' +
+          '<div class="shop-ledger-meta">' +
+            '<span>' + esc(fmtDateTime(tx.createdAt)) + esc(statusSuffix) + '</span>' +
+          '</div>' +
+        '</div>' +
+        '<span class="shop-ledger-points ' + ptsCls + '">' + esc(ptsText) + '</span>' +
+      '</article>';
+    }).join('') + '</div>';
+  }
+
+  function shopLedgerHTML() {
+    const loading = state.shopLedgerLoading || state.shopLedger === null;
+    const list = state.shopLedger || [];
+    const body = loading
+      ? loadingHTML('正在讀取積分明細…')
+      : shopLedgerRowsHTML(list, state.shopLedgerKind, false);
+    return '<section class="panel">' +
+      '<div class="admin-toolbar">' +
+        '<div class="shop-cats" role="group" aria-label="積分明細類型">' + shopLedgerFilterChipsHTML(state.shopLedgerKind, 'data-shop-ledger-kind') + '</div>' +
+        '<span class="panel-meta">' + (loading ? '讀取中' : ('共 ' + fmtInt(list.length) + ' 筆')) + '</span>' +
+      '</div>' +
+      body +
+    '</section>';
+  }
+
   function shopHTML() {
     const balance = getShopBalance();
+    const rules = getShopRules();
     const isAdmin = state.user && state.user.role === 'admin';
     if (!isAdmin && (state.shopTab === 'manage' || state.shopTab === 'orders')) {
       state.shopTab = 'browse';
@@ -1675,7 +1817,8 @@
 
     const tabs = [
       '<button class="tab' + (tab === 'browse' ? ' is-active' : '') + '" type="button" role="tab" aria-selected="' + (tab === 'browse') + '" data-shop-tab="browse">兌換櫥窗</button>',
-      '<button class="tab' + (tab === 'mine' ? ' is-active' : '') + '" type="button" role="tab" aria-selected="' + (tab === 'mine') + '" data-shop-tab="mine">我的兌換' + (balance.pendingCount > 0 ? '<span class="tab-badge">' + fmtInt(balance.pendingCount) + '</span>' : '') + '</button>'
+      '<button class="tab' + (tab === 'mine' ? ' is-active' : '') + '" type="button" role="tab" aria-selected="' + (tab === 'mine') + '" data-shop-tab="mine">我的兌換' + (balance.pendingCount > 0 ? '<span class="tab-badge">' + fmtInt(balance.pendingCount) + '</span>' : '') + '</button>',
+      '<button class="tab' + (tab === 'ledger' ? ' is-active' : '') + '" type="button" role="tab" aria-selected="' + (tab === 'ledger') + '" data-shop-tab="ledger">積分明細</button>'
     ];
     if (isAdmin) {
       tabs.push('<button class="tab' + (tab === 'manage' ? ' is-active' : '') + '" type="button" role="tab" aria-selected="' + (tab === 'manage') + '" data-shop-tab="manage">商品管理</button>');
@@ -1684,6 +1827,7 @@
 
     let body = '';
     if (tab === 'mine') body = shopMineHTML();
+    else if (tab === 'ledger') body = shopLedgerHTML();
     else if (tab === 'manage') body = shopManageHTML();
     else if (tab === 'orders') body = shopOrdersHTML();
     else body = shopBrowseHTML();
@@ -1693,7 +1837,7 @@
         '<div>' +
           '<p class="eyebrow">獎勵兌換</p>' +
           '<h1 class="page-title">積分商城</h1>' +
-          '<p class="page-sub">用學習累積的可用積分兌換獎勵；所有兌換紀錄都會保存，家長核銷後即完成兌現。</p>' +
+          '<p class="page-sub">採用掌握本位獎勵制：真正掌握知識才發積分，可用積分用來兌換獎勵；所有變動都會記入「積分明細」。</p>' +
         '</div>' +
         '<div class="page-actions">' +
           (isAdmin && tab === 'manage' ? '<button class="btn btn-primary" type="button" data-shop-add-item>' + icon('plus', 16) + '新增商品</button>' : '') +
@@ -1710,9 +1854,13 @@
           '</div>' +
         '</div>' +
         '<div class="shop-wallet-stats">' +
-          '<div class="shop-wallet-stat"><span>累計學習積分</span><strong>' + fmtInt(balance.earnedPoints) + '</strong></div>' +
+          '<div class="shop-wallet-stat"><span>累計獲得積分</span><strong>' + fmtInt(balance.earnedPoints) + '</strong></div>' +
           '<div class="shop-wallet-stat"><span>已消費積分</span><strong>' + fmtInt(balance.spentPoints) + '</strong></div>' +
           '<div class="shop-wallet-stat' + (balance.pendingCount > 0 ? ' is-pending' : '') + '"><span>待家長兌現</span><strong>' + fmtInt(balance.pendingCount) + ' 筆</strong></div>' +
+        '</div>' +
+        '<div class="shop-rules-bar" role="note" aria-label="賺分規則">' +
+          '<span class="shop-rules-badge">賺分規則</span>' +
+          '<span>掌握題目／漢字（跨天鞏固）：<strong>+' + fmtInt(rules.masteryQuestionPoints) + ' 分</strong> · 背默掌握整首古詩：<strong>+' + fmtInt(rules.masteryPoemPoints) + ' 分</strong> · 單純多刷不加分 · 複習答錯不倒扣且不重複發分</span>' +
         '</div>' +
       '</section>' +
       '<div class="tabs shop-tabs" role="tablist" aria-label="積分商城分頁">' + tabs.join('') + '</div>' +
@@ -1726,12 +1874,47 @@
       await refreshShopSummary(true);
     }
     if (state.user && state.view === 'shop') {
-      if (state.user.role === 'admin' && (state.shopTab === 'manage' || state.shopTab === 'orders')) {
+      if (state.shopTab === 'ledger') {
+        await loadShopLedger(force);
+      } else if (state.user.role === 'admin' && (state.shopTab === 'manage' || state.shopTab === 'orders')) {
         await ensureShopAdminData(force);
       } else {
         renderNav();
         renderMain();
       }
+    }
+  }
+
+  async function loadShopLedger(force) {
+    if (!state.user) return false;
+    if (!force && state.shopLedger !== null && !state.shopLedgerLoading) {
+      renderMain();
+      return true;
+    }
+    const reqId = ++shopLedgerReqId;
+    const kind = state.shopLedgerKind || 'all';
+    state.shopLedgerLoading = true;
+    if (state.view === 'shop' && state.shopTab === 'ledger') renderMain();
+    try {
+      const data = await api('/platform/shop/ledger?kind=' + encodeURIComponent(kind) + '&limit=100');
+      if (reqId !== shopLedgerReqId) return false;
+      state.shopLedgerLoading = false;
+      state.shopLedger = data && Array.isArray(data.transactions) ? data.transactions : [];
+      state.shopLedgerBalance = data && data.balance ? data.balance : null;
+      if (state.user && state.view === 'shop' && state.shopTab === 'ledger') {
+        renderNav();
+        renderMain();
+      }
+      return true;
+    } catch (error) {
+      if (reqId !== shopLedgerReqId) return false;
+      state.shopLedgerLoading = false;
+      state.shopLedger = [];
+      handleError(error);
+      if (state.user && state.view === 'shop' && state.shopTab === 'ledger') {
+        renderMain();
+      }
+      return false;
     }
   }
 
@@ -1828,6 +2011,7 @@
     try {
       await api('/platform/shop/redeem', 'POST', { itemId: item.id, note: note });
       closeDialog(els.redeemDialog);
+      state.shopLedger = null;
       await refreshShopSummary(true);
       if (state.user && state.user.role === 'admin') {
         state.shopAdminItems = null;
@@ -1862,6 +2046,7 @@
       danger: true,
       action: async function () {
         await api('/platform/shop/redemptions/' + encodeURIComponent(id) + '/cancel', 'POST', { handleNote: '自行取消申請' });
+        state.shopLedger = null;
         await refreshShopSummary(true);
         if (state.user && state.user.role === 'admin') {
           state.shopAdminItems = null;
@@ -1883,6 +2068,44 @@
   function updateShopItemIconPreview() {
     if (!els.shopItemIconPreview) return;
     els.shopItemIconPreview.innerHTML = shopIconHTML(els.shopItemIcon.value.trim(), 'md');
+  }
+
+  function updateShopCostHint() {
+    const box = els.shopItemCostHint;
+    if (!box) return;
+    const rules = getShopRules();
+    const qPts = rules.masteryQuestionPoints;
+    const pPts = rules.masteryPoemPoints;
+    const raw = els.shopItemCost ? els.shopItemCost.value.trim() : '';
+    const cost = Number(raw);
+    if (!raw || !Number.isFinite(cost) || cost < 1 || !Number.isInteger(cost)) {
+      box.className = 'shop-cost-hint is-empty';
+      box.textContent = '輸入正整數後即時換算等值學習量與建議梯度（每掌握 1 題／字 +' + fmtInt(qPts) + ' 分，古詩 +' + fmtInt(pPts) + ' 分）。';
+      return;
+    }
+    const questions = Math.ceil(cost / qPts);
+    const poems = Math.max(1, Math.round((cost / pPts) * 10) / 10);
+    let tierLabel = '';
+    let tierCls = 'is-ok';
+    if (cost < 60) {
+      tierLabel = '偏低（1 天內易達成）';
+      tierCls = 'is-low';
+    } else if (cost <= 120) {
+      tierLabel = 'L1 日常微獎勵（約 2～3 天）';
+      tierCls = 'is-ok';
+    } else if (cost <= 240) {
+      tierLabel = 'L2 每週獎勵（約 1 週）';
+      tierCls = 'is-ok';
+    } else if (cost <= 480) {
+      tierLabel = 'L3 雙週進階（約 2 週）';
+      tierCls = 'is-high';
+    } else {
+      tierLabel = 'L4 月度大目標（約 3～4 週以上）';
+      tierCls = 'is-high';
+    }
+    box.className = 'shop-cost-hint';
+    box.innerHTML = '相當於真正掌握 <strong>' + fmtInt(questions) + '</strong> 題／字，或背默 <strong>' + esc(String(poems)) + '</strong> 首古詩' +
+      '<span class="shop-cost-tier ' + tierCls + '">' + esc(tierLabel) + '</span>';
   }
 
   function openShopItemDialog(itemId) {
@@ -1909,6 +2132,7 @@
     els.shopItemName.removeAttribute('aria-invalid');
     renderShopIconPicks();
     updateShopItemIconPreview();
+    updateShopCostHint();
     if (!els.shopItemDialog.open) els.shopItemDialog.showModal();
     window.setTimeout(function () { els.shopItemName.focus(); }, 30);
   }
@@ -2132,6 +2356,7 @@
     try {
       await api(endpoint, 'POST', { handleNote: note });
       closeDialog(els.orderHandleDialog);
+      state.shopLedger = null;
       await Promise.all([
         refreshShopSummary(true),
         api('/platform/shop/admin/items').then(function (items) {
@@ -2151,6 +2376,211 @@
       }
     } finally {
       setButtonBusy(els.orderHandleSubmit, false, isCancel ? '確認取消並退回' : '確認已兌現');
+    }
+  }
+
+  function findShopMember(userId) {
+    const balances = Array.isArray(state.shopAdminBalances) ? state.shopAdminBalances : [];
+    return balances.find(function (m) { return String(m.id) === String(userId); }) || null;
+  }
+
+  function renderMemberLedgerBalance(balance) {
+    if (!els.memberLedgerSummary) return;
+    const member = state.memberLedgerUser;
+    const b = balance || member || {};
+    const avail = Number(b.availablePoints) || 0;
+    const mastery = typeof b.masteryPoints === 'number' ? Number(b.masteryPoints) : (Number(b.earnedPoints) || 0);
+    const adjust = Number(b.adjustPoints) || 0;
+    const spent = Number(b.spentPoints) || 0;
+    const adjustText = (adjust > 0 ? '+' : '') + fmtInt(adjust);
+    const memberHead = member
+      ? '<div class="dialog-user">' + avatarHTML(member, 'md') + '<div><strong>' + esc(member.nickname || member.username) + '</strong><span>@' + esc(member.username) + ' · ' + roleLabel(member.role) + '</span></div></div>'
+      : '';
+    els.memberLedgerSummary.innerHTML = memberHead +
+      '<div class="member-ledger-balance">' +
+        '<div class="member-ledger-stat is-avail"><span>可用積分</span><strong>' + fmtInt(avail) + '</strong></div>' +
+        '<div class="member-ledger-stat"><span>掌握賺取</span><strong>' + fmtInt(mastery) + '</strong></div>' +
+        '<div class="member-ledger-stat' + (adjust < 0 ? ' is-neg' : '') + '"><span>家長調整</span><strong>' + esc(adjustText) + '</strong></div>' +
+        '<div class="member-ledger-stat"><span>已消費</span><strong>' + fmtInt(spent) + '</strong></div>' +
+      '</div>';
+  }
+
+  function renderMemberLedgerDialogBody() {
+    if (els.memberLedgerFilters) {
+      els.memberLedgerFilters.innerHTML = shopLedgerFilterChipsHTML(state.memberLedgerKind, 'data-member-ledger-kind');
+    }
+    if (!els.memberLedgerBody) return;
+    if (state.memberLedgerLoading || !state.memberLedgerData) {
+      els.memberLedgerBody.innerHTML = loadingHTML('正在讀取成員積分流水…');
+      return;
+    }
+    renderMemberLedgerBalance(state.memberLedgerData.balance);
+    els.memberLedgerBody.innerHTML = shopLedgerRowsHTML(state.memberLedgerData.transactions, state.memberLedgerKind, true);
+  }
+
+  async function loadMemberLedger() {
+    const member = state.memberLedgerUser;
+    if (!member || !state.user || state.user.role !== 'admin') return;
+    const reqId = ++memberLedgerReqId;
+    const kind = state.memberLedgerKind || 'all';
+    state.memberLedgerLoading = true;
+    renderMemberLedgerDialogBody();
+    try {
+      const data = await api('/platform/shop/ledger?userId=' + encodeURIComponent(member.id) + '&kind=' + encodeURIComponent(kind) + '&limit=100');
+      if (reqId !== memberLedgerReqId) return;
+      state.memberLedgerLoading = false;
+      state.memberLedgerData = {
+        balance: data && data.balance ? data.balance : member,
+        transactions: data && Array.isArray(data.transactions) ? data.transactions : []
+      };
+      renderMemberLedgerDialogBody();
+    } catch (error) {
+      if (reqId !== memberLedgerReqId) return;
+      state.memberLedgerLoading = false;
+      state.memberLedgerData = { balance: member, transactions: [] };
+      renderMemberLedgerDialogBody();
+      handleError(error);
+    }
+  }
+
+  function openMemberLedgerDialog(userId) {
+    if (!state.user || state.user.role !== 'admin') return;
+    const member = findShopMember(userId);
+    if (!member) return;
+    state.memberLedgerUser = member;
+    state.memberLedgerKind = 'all';
+    state.memberLedgerData = null;
+    els.memberLedgerTitle.textContent = (member.nickname || member.username) + ' 的積分流水';
+    renderMemberLedgerBalance(member);
+    if (!els.memberLedgerDialog.open) els.memberLedgerDialog.showModal();
+    loadMemberLedger();
+  }
+
+  function updatePointsAdjustUI() {
+    const member = state.adjustingMember;
+    if (!member) return;
+    const isDeduct = state.adjustMode === 'deduct';
+    const currentAvail = Number(member.availablePoints) || 0;
+    const modeButtons = document.querySelectorAll('[data-adjust-mode]');
+    for (let i = 0; i < modeButtons.length; i += 1) {
+      const active = modeButtons[i].getAttribute('data-adjust-mode') === state.adjustMode;
+      modeButtons[i].classList.toggle('is-active', active);
+      modeButtons[i].setAttribute('aria-pressed', String(active));
+    }
+    const quickButtons = document.querySelectorAll('[data-adjust-quick]');
+    for (let i = 0; i < quickButtons.length; i += 1) {
+      const val = quickButtons[i].getAttribute('data-adjust-quick');
+      quickButtons[i].textContent = (isDeduct ? '-' : '+') + val;
+    }
+    if (els.pointsAdjustSubmit) {
+      els.pointsAdjustSubmit.classList.toggle('btn-danger', isDeduct);
+      els.pointsAdjustSubmit.classList.toggle('btn-primary', !isDeduct);
+      if (!els.pointsAdjustSubmit.disabled) {
+        els.pointsAdjustSubmit.textContent = isDeduct ? '確認扣減積分' : '確認獎勵加分';
+      }
+    }
+    const raw = els.pointsAdjustAmount ? els.pointsAdjustAmount.value.trim() : '';
+    const amount = Number(raw);
+    if (!raw || !Number.isInteger(amount) || amount < 1) {
+      els.pointsAdjustPreview.className = 'adjust-preview';
+      els.pointsAdjustPreview.innerHTML = '<span>調整後預估可用積分</span><strong>' + fmtInt(currentAvail) + ' 分</strong>';
+      return;
+    }
+    const delta = isDeduct ? -amount : amount;
+    const nextAvail = currentAvail + delta;
+    const overDeduct = isDeduct && nextAvail < 0;
+    els.pointsAdjustPreview.className = 'adjust-preview' + (overDeduct ? ' is-warn' : '');
+    els.pointsAdjustPreview.innerHTML = overDeduct
+      ? '<span>扣減超過可用積分（目前 ' + fmtInt(currentAvail) + ' 分）</span><strong>' + fmtInt(nextAvail) + ' 分</strong>'
+      : '<span>調整後預估可用積分</span><strong>' + fmtInt(nextAvail) + ' 分</strong>';
+  }
+
+  function openPointsAdjustDialog(userId) {
+    if (!state.user || state.user.role !== 'admin') return;
+    const member = findShopMember(userId);
+    if (!member) return;
+    state.adjustingMember = member;
+    state.adjustMode = 'add';
+    els.pointsAdjustTitle.textContent = '獎懲調整：' + (member.nickname || member.username);
+    els.pointsAdjustSummary.innerHTML = '<div class="dialog-user">' +
+      avatarHTML(member, 'md') +
+      '<div><strong>' + esc(member.nickname || member.username) + '</strong>' +
+      '<span>@' + esc(member.username) + ' · 目前可用 ' + fmtInt(member.availablePoints) + ' 分</span></div>' +
+    '</div>';
+    els.pointsAdjustAmount.value = '';
+    els.pointsAdjustReason.value = '';
+    els.pointsAdjustReasonCount.textContent = '0 / 120';
+    els.pointsAdjustError.hidden = true;
+    els.pointsAdjustError.textContent = '';
+    updatePointsAdjustUI();
+    if (!els.pointsAdjustDialog.open) els.pointsAdjustDialog.showModal();
+    window.setTimeout(function () { els.pointsAdjustAmount.focus(); }, 30);
+  }
+
+  async function submitPointsAdjust() {
+    const member = state.adjustingMember;
+    if (!member || !state.user || state.user.role !== 'admin') return;
+    const isDeduct = state.adjustMode === 'deduct';
+    const rawAmount = els.pointsAdjustAmount.value.trim();
+    const amount = Number(rawAmount);
+    const reason = els.pointsAdjustReason.value.trim();
+    const currentAvail = Number(member.availablePoints) || 0;
+
+    els.pointsAdjustError.hidden = true;
+    if (!rawAmount || !Number.isInteger(amount) || amount < 1) {
+      els.pointsAdjustError.textContent = '請輸入大於 0 的整數積分數量';
+      els.pointsAdjustError.hidden = false;
+      els.pointsAdjustAmount.focus();
+      return;
+    }
+    if (isDeduct && amount > currentAvail) {
+      els.pointsAdjustError.textContent = '扣減積分不可超過該成員目前可用積分（' + fmtInt(currentAvail) + ' 分）';
+      els.pointsAdjustError.hidden = false;
+      els.pointsAdjustAmount.focus();
+      return;
+    }
+    if (!reason) {
+      els.pointsAdjustError.textContent = '請填寫調整原因';
+      els.pointsAdjustError.hidden = false;
+      els.pointsAdjustReason.focus();
+      return;
+    }
+    if (reason.length > 120) {
+      els.pointsAdjustError.textContent = '調整原因最多 120 個字';
+      els.pointsAdjustError.hidden = false;
+      els.pointsAdjustReason.focus();
+      return;
+    }
+
+    const signedPoints = isDeduct ? -amount : amount;
+    setButtonBusy(els.pointsAdjustSubmit, true, '送出中…');
+    try {
+      await api('/platform/shop/admin/adjust', 'POST', {
+        userId: member.id,
+        points: signedPoints,
+        reason: reason
+      });
+      closeDialog(els.pointsAdjustDialog);
+      state.shopLedger = null;
+      await Promise.all([
+        refreshShopSummary(true),
+        loadShopAdminRedemptions()
+      ]);
+      if (state.shopTab === 'ledger') {
+        await loadShopLedger(true);
+      }
+      renderAll();
+      toast('已為 ' + (member.nickname || member.username) + ' ' + (isDeduct ? '扣減 ' : '獎勵 +') + fmtInt(amount) + ' 分');
+    } catch (error) {
+      if (error && error.status === 401) {
+        closeDialog(els.pointsAdjustDialog);
+        handleError(error);
+      } else {
+        els.pointsAdjustError.textContent = (error && error.message) || '調整失敗，請再試一次';
+        els.pointsAdjustError.hidden = false;
+      }
+    } finally {
+      setButtonBusy(els.pointsAdjustSubmit, false, isDeduct ? '確認扣減積分' : '確認獎勵加分');
     }
   }
 
@@ -2339,6 +2769,10 @@
       if (state.view === 'admin' && state.user.role === 'admin') {
         state.adminUsers = await api('/admin/users');
       }
+      if (state.view === 'shop' && state.shopTab === 'ledger') {
+        await loadShopLedger(true);
+        return;
+      }
       if (state.view === 'shop' && state.user.role === 'admin' && (state.shopTab === 'manage' || state.shopTab === 'orders')) {
         await ensureShopAdminData(true);
         return;
@@ -2354,6 +2788,11 @@
       await loadWorkspaceData();
       if (state.view === 'admin' && state.user.role === 'admin') {
         state.adminUsers = await api('/admin/users');
+      }
+      if (state.view === 'shop' && state.shopTab === 'ledger') {
+        await loadShopLedger(true);
+        if (showToast) toast('已更新數據');
+        return;
       }
       if (state.view === 'shop' && state.user.role === 'admin' && (state.shopTab === 'manage' || state.shopTab === 'orders')) {
         await ensureShopAdminData(true);
@@ -2927,13 +3366,18 @@
     $('#shop-item-cancel').addEventListener('click', function () { closeDialog(els.shopItemDialog); });
     $('#order-handle-close').addEventListener('click', function () { closeDialog(els.orderHandleDialog); });
     $('#order-handle-cancel').addEventListener('click', function () { closeDialog(els.orderHandleDialog); });
+    $('#member-ledger-close').addEventListener('click', function () { closeDialog(els.memberLedgerDialog); });
+    $('#points-adjust-close').addEventListener('click', function () { closeDialog(els.pointsAdjustDialog); });
+    $('#points-adjust-cancel').addEventListener('click', function () { closeDialog(els.pointsAdjustDialog); });
 
     [
       els.userDialog,
       els.confirmDialog,
       els.redeemDialog,
       els.shopItemDialog,
-      els.orderHandleDialog
+      els.orderHandleDialog,
+      els.memberLedgerDialog,
+      els.pointsAdjustDialog
     ].forEach(function (dialog) {
       dialog.addEventListener('click', function (event) {
         if (event.target === dialog) closeDialog(dialog);
@@ -2970,6 +3414,20 @@
       state.handlingOrder = null;
       els.orderHandleError.hidden = true;
       els.orderHandleError.textContent = '';
+    });
+
+    els.memberLedgerDialog.addEventListener('close', function () {
+      memberLedgerReqId += 1;
+      state.memberLedgerUser = null;
+      state.memberLedgerData = null;
+      state.memberLedgerLoading = false;
+    });
+
+    els.pointsAdjustDialog.addEventListener('close', function () {
+      state.adjustingMember = null;
+      state.adjustMode = 'add';
+      els.pointsAdjustError.hidden = true;
+      els.pointsAdjustError.textContent = '';
     });
 
     document.addEventListener('keydown', function (event) {
@@ -3081,11 +3539,59 @@
       }
       state.shopTab = targetTab;
       renderMain();
-      if (targetTab === 'manage' || targetTab === 'orders') {
+      if (targetTab === 'ledger') {
+        loadShopLedger(false);
+      } else if (targetTab === 'manage' || targetTab === 'orders') {
         ensureShopAdminData(false);
       }
       const next = $('[data-shop-tab="' + state.shopTab + '"]');
       if (next) next.focus();
+      return;
+    }
+
+    const shopLedgerKindBtn = event.target.closest('[data-shop-ledger-kind]');
+    if (shopLedgerKindBtn) {
+      state.shopLedgerKind = shopLedgerKindBtn.getAttribute('data-shop-ledger-kind') || 'all';
+      loadShopLedger(true);
+      return;
+    }
+
+    const memberLedgerKindBtn = event.target.closest('[data-member-ledger-kind]');
+    if (memberLedgerKindBtn) {
+      state.memberLedgerKind = memberLedgerKindBtn.getAttribute('data-member-ledger-kind') || 'all';
+      loadMemberLedger();
+      return;
+    }
+
+    const memberLedgerBtn = event.target.closest('[data-shop-member-ledger]');
+    if (memberLedgerBtn) {
+      event.stopPropagation();
+      openMemberLedgerDialog(memberLedgerBtn.getAttribute('data-shop-member-ledger'));
+      return;
+    }
+
+    const memberAdjustBtn = event.target.closest('[data-shop-member-adjust]');
+    if (memberAdjustBtn) {
+      event.stopPropagation();
+      openPointsAdjustDialog(memberAdjustBtn.getAttribute('data-shop-member-adjust'));
+      return;
+    }
+
+    const adjustModeBtn = event.target.closest('[data-adjust-mode]');
+    if (adjustModeBtn) {
+      state.adjustMode = adjustModeBtn.getAttribute('data-adjust-mode') === 'deduct' ? 'deduct' : 'add';
+      updatePointsAdjustUI();
+      return;
+    }
+
+    const adjustQuickBtn = event.target.closest('[data-adjust-quick]');
+    if (adjustQuickBtn) {
+      const val = adjustQuickBtn.getAttribute('data-adjust-quick');
+      if (els.pointsAdjustAmount) {
+        els.pointsAdjustAmount.value = val;
+        els.pointsAdjustError.hidden = true;
+        updatePointsAdjustUI();
+      }
       return;
     }
 
@@ -3230,6 +3736,19 @@
       updateShopItemIconPreview();
       return;
     }
+    if (event.target.id === 'shop-item-cost') {
+      updateShopCostHint();
+      return;
+    }
+    if (event.target.id === 'points-adjust-amount') {
+      els.pointsAdjustError.hidden = true;
+      updatePointsAdjustUI();
+      return;
+    }
+    if (event.target.id === 'points-adjust-reason') {
+      els.pointsAdjustReasonCount.textContent = String(event.target.value.length) + ' / 120';
+      return;
+    }
     if (event.target.id === 'redeem-note') {
       els.redeemNoteCount.textContent = String(event.target.value.length) + ' / 120';
       return;
@@ -3297,6 +3816,9 @@
     } else if (event.target.id === 'order-handle-form') {
       event.preventDefault();
       submitOrderHandle();
+    } else if (event.target.id === 'points-adjust-form') {
+      event.preventDefault();
+      submitPointsAdjust();
     }
   }
 
