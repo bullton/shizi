@@ -12,11 +12,21 @@ const {
   selectPathQuestions
 } = require('../core/path');
 
+const GRAMMAR_SPLIT_THRESHOLD = 25;
+const GRAMMAR_TIER1_SIZE = 15;
+const GRAMMAR_NEXT_TIER_SIZE = 20;
+
 const GRAMMAR_CATEGORY_META = [
   { id: 'L1', match: 'L1 詞法基礎', title: 'L1 詞法基礎', subtitle: '掌握名詞、冠詞、代詞、介詞與形容詞核心規則' },
   { id: 'L2', match: 'L2 核心時態', title: 'L2 核心時態', subtitle: '熟練五大常用時態與時間標誌詞' },
   { id: 'L3', match: 'L3 句法與結構', title: 'L3 句法與結構', subtitle: '突破 There be、疑問句、情態動詞與固定搭配' }
 ];
+
+function compareStr(a, b) {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
 
 function createGrammarTool({ rootDir, toolDir, db, saveData: storeSave, dataExists, auth, points = null }) {
   const saveData = () => storeSave();
@@ -75,29 +85,104 @@ function createGrammarTool({ rootDir, toolDir, db, saveData: storeSave, dataExis
 
   function buildGrammarChapters() {
     const sortedNodes = grammar.nodes.slice().sort((a, b) => (a.order || 0) - (b.order || 0));
-    const qIdsByNode = new Map();
+    const questionsByNode = new Map();
     grammar.questions.forEach(question => {
       if (question.status === false) return;
-      const list = qIdsByNode.get(question.node_id) || [];
-      list.push(question.question_id);
-      qIdsByNode.set(question.node_id, list);
+      const list = questionsByNode.get(question.node_id) || [];
+      list.push(question);
+      questionsByNode.set(question.node_id, list);
+    });
+
+    const qIdsByNode = new Map();
+    questionsByNode.forEach((list, nodeId) => {
+      list.sort((a, b) =>
+        compareStr(String(a.createdAt || ''), String(b.createdAt || '')) ||
+        compareStr(String(a.question_id || ''), String(b.question_id || ''))
+      );
+      qIdsByNode.set(nodeId, list.map(question => question.question_id));
     });
 
     const grouped = new Map();
     sortedNodes.forEach(node => {
       const cat = node.category || '其他';
       const list = grouped.get(cat) || [];
-      list.push({
-        id: node.node_id,
-        title: node.title,
-        subtitle: node.rule_tip || '',
-        rule_tip: node.rule_tip || '',
-        ruleTip: node.rule_tip || '',
-        category: cat,
-        questionIds: qIdsByNode.get(node.node_id) || []
-      });
+      list.push(node);
       grouped.set(cat, list);
     });
+
+    function buildChapterUnits(nodes, cat) {
+      const needsSplit = nodes.some(node => (qIdsByNode.get(node.node_id) || []).length > GRAMMAR_SPLIT_THRESHOLD);
+      if (!needsSplit) {
+        return nodes.map(node => ({
+          id: node.node_id,
+          nodeId: node.node_id,
+          tier: 1,
+          title: node.title,
+          subtitle: node.rule_tip || '',
+          rule_tip: node.rule_tip || '',
+          ruleTip: node.rule_tip || '',
+          category: cat,
+          questionIds: qIdsByNode.get(node.node_id) || []
+        }));
+      }
+
+      const units = [];
+      const cursors = new Map();
+
+      // 第 1 輪（入門階）：保留原 node_id 作為入門階 ID
+      nodes.forEach(node => {
+        const allIds = qIdsByNode.get(node.node_id) || [];
+        const isNodeSplit = allIds.length > GRAMMAR_SPLIT_THRESHOLD;
+        const takeCount = isNodeSplit ? GRAMMAR_TIER1_SIZE : allIds.length;
+        const slice = allIds.slice(0, takeCount);
+        cursors.set(node.node_id, takeCount);
+        units.push({
+          id: node.node_id,
+          nodeId: node.node_id,
+          tier: 1,
+          tierLabel: '入門',
+          title: isNodeSplit ? node.title + ' · 入門' : node.title,
+          subtitle: node.rule_tip || '',
+          ruleTip: node.rule_tip || '',
+          rule_tip: node.rule_tip || '',
+          category: cat,
+          questionIds: slice
+        });
+      });
+
+      // 第 2 輪起（進階強化階）：依 order ASC 螺旋展開所有剩餘題目
+      let tier = 2;
+      while (true) {
+        let addedInRound = false;
+        nodes.forEach(node => {
+          const allIds = qIdsByNode.get(node.node_id) || [];
+          const startIdx = cursors.get(node.node_id) || 0;
+          if (startIdx >= allIds.length) return;
+          const endIdx = Math.min(allIds.length, startIdx + GRAMMAR_NEXT_TIER_SIZE);
+          const slice = allIds.slice(startIdx, endIdx);
+          cursors.set(node.node_id, endIdx);
+          const tierLabel = '進階 ' + (tier - 1);
+          const rangeLabel = '第 ' + (startIdx + 1) + '–' + endIdx + ' 題';
+          units.push({
+            id: node.node_id + '__' + tier,
+            nodeId: node.node_id,
+            tier,
+            tierLabel,
+            title: node.title + ' · ' + tierLabel,
+            subtitle: node.rule_tip ? rangeLabel + ' · ' + node.rule_tip : rangeLabel,
+            ruleTip: node.rule_tip || '',
+            rule_tip: node.rule_tip || '',
+            category: cat,
+            questionIds: slice
+          });
+          addedInRound = true;
+        });
+        if (!addedInRound) break;
+        tier += 1;
+      }
+
+      return units;
+    }
 
     const chapters = [];
     const used = new Set();
@@ -108,16 +193,16 @@ function createGrammarTool({ rootDir, toolDir, db, saveData: storeSave, dataExis
         id: meta.id,
         title: meta.title,
         subtitle: meta.subtitle,
-        units: grouped.get(meta.match)
+        units: buildChapterUnits(grouped.get(meta.match), meta.match)
       });
     });
-    grouped.forEach((units, cat) => {
+    grouped.forEach((nodes, cat) => {
       if (used.has(cat)) return;
       chapters.push({
         id: 'CAT_' + chapters.length,
         title: cat,
         subtitle: '',
-        units
+        units: buildChapterUnits(nodes, cat)
       });
     });
     return chapters;

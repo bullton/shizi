@@ -114,6 +114,17 @@
 
   const DEFAULT_SHOP_CATEGORIES = ['特權', '零食', '玩具', '活動', '其他'];
 
+  const RESET_SCOPES = [
+    { id: 'shizi', label: '識字樂', sub: '' },
+    { id: 'grammar', label: '文法花園', sub: '含進階花徑與 SRS' },
+    { id: 'spell', label: '英文拆拆拆', sub: '含航海進階與 SRS' },
+    { id: 'idiom', label: '成語天地', sub: '' },
+    { id: 'sentence', label: '句子重組', sub: '' },
+    { id: 'math', label: '數學計算', sub: '' },
+    { id: 'gk', label: '常識問答', sub: '' },
+    { id: 'poetry', label: '古詩詞', sub: '' }
+  ];
+
   const AVATAR_PICKS = [
     '🐱', '🐶', '🐰', '🦊', '🐼', '🐨',
     '🐯', '🦁', '🐸', '🐵', '🐷', '🐻',
@@ -186,7 +197,9 @@
     memberLedgerData: null,
     memberLedgerLoading: false,
     adjustingMember: null,
-    adjustMode: 'add'
+    adjustMode: 'add',
+    resetTargetUser: null,
+    resetSubmitting: false
   };
 
   const els = {
@@ -286,6 +299,14 @@
     pointsAdjustPreview: document.getElementById('points-adjust-preview'),
     pointsAdjustError: document.getElementById('points-adjust-error'),
     pointsAdjustSubmit: document.getElementById('points-adjust-submit'),
+    resetProgressDialog: document.getElementById('reset-progress-dialog'),
+    resetUserSummary: document.getElementById('reset-user-summary'),
+    resetProgressForm: document.getElementById('reset-progress-form'),
+    resetScopesGrid: document.getElementById('reset-scopes-grid'),
+    resetToolPoints: document.getElementById('reset-tool-points'),
+    resetClearShop: document.getElementById('reset-clear-shop'),
+    resetFormError: document.getElementById('reset-form-error'),
+    resetSubmit: document.getElementById('reset-submit'),
     toast: document.getElementById('toast'),
     live: document.getElementById('live')
   };
@@ -562,7 +583,8 @@
       els.shopItemDialog,
       els.orderHandleDialog,
       els.memberLedgerDialog,
-      els.pointsAdjustDialog
+      els.pointsAdjustDialog,
+      els.resetProgressDialog
     ].forEach(closeDialog);
   }
 
@@ -3153,25 +3175,152 @@
     }
   }
 
-  function resetProgress(id) {
+  function renderResetScopeOptions(selectedIds) {
+    if (!els.resetScopesGrid) return;
+    const selected = new Set(Array.isArray(selectedIds) ? selectedIds : []);
+    els.resetScopesGrid.innerHTML = RESET_SCOPES.map(function (scope) {
+      const checked = selected.has(scope.id) ? ' checked' : '';
+      const subHTML = scope.sub ? '<span class="reset-scope-sub">' + esc(scope.sub) + '</span>' : '';
+      return '<label class="reset-scope-item">' +
+        '<input type="checkbox" name="resetScope" value="' + esc(scope.id) + '"' + checked + '>' +
+        '<span class="reset-scope-copy">' +
+          '<strong class="reset-scope-label">' + esc(scope.label) + '</strong>' +
+          subHTML +
+        '</span>' +
+      '</label>';
+    }).join('');
+  }
+
+  function syncResetShopCheckboxes() {
+    if (!els.resetToolPoints || !els.resetClearShop) return;
+    if (els.resetClearShop.checked) {
+      els.resetToolPoints.checked = true;
+      els.resetToolPoints.disabled = true;
+    } else {
+      els.resetToolPoints.disabled = false;
+    }
+  }
+
+  function applyResetPreset(preset) {
+    if (!els.resetScopesGrid) return;
+    const inputs = els.resetScopesGrid.querySelectorAll('input[type="checkbox"]');
+    for (let i = 0; i < inputs.length; i += 1) {
+      const val = inputs[i].value;
+      if (preset === 'all') inputs[i].checked = true;
+      else if (preset === 'pilot') inputs[i].checked = val === 'grammar' || val === 'spell';
+      else inputs[i].checked = false;
+    }
+    if (els.resetFormError) {
+      els.resetFormError.hidden = true;
+      els.resetFormError.textContent = '';
+    }
+  }
+
+  function openResetProgressDialog(id) {
+    if (!state.user || state.user.role !== 'admin') return;
     const user = (state.adminUsers || []).find(function (item) {
       return String(item.id) === String(id);
     });
-    if (!user) return;
-    const name = user.nickname || user.username;
-    askConfirm({
-      title: '清除練習進度？',
-      message: '這會刪除「' + name + '」的識字樂練習記錄與作答紀錄，帳戶本身會保留，無法復原。',
-      label: '清除進度',
-      danger: true,
-      action: async function () {
-        await api('/admin/user/' + id + '/progress', 'DELETE');
-        state.adminUsers = await api('/admin/users');
-        await loadWorkspaceData();
-        renderAll();
-        toast('已清除練習進度');
-      }
+    if (!user || !els.resetProgressDialog) return;
+    const isSelf = String(user.id) === String(state.user.id);
+    state.resetTargetUser = user;
+    state.resetSubmitting = false;
+    els.resetUserSummary.innerHTML = avatarHTML(user, 'md') +
+      '<div><strong>' + esc(user.nickname || user.username) + (isSelf ? '<span class="you">你</span>' : '') + '</strong>' +
+      '<span>@' + esc(user.username) + ' · ' + roleLabel(user.role) + '</span></div>';
+    renderResetScopeOptions([]);
+    if (els.resetToolPoints) {
+      els.resetToolPoints.disabled = false;
+      els.resetToolPoints.checked = true;
+    }
+    if (els.resetClearShop) {
+      els.resetClearShop.checked = false;
+    }
+    syncResetShopCheckboxes();
+    if (els.resetFormError) {
+      els.resetFormError.hidden = true;
+      els.resetFormError.textContent = '';
+    }
+    setButtonBusy(els.resetSubmit, false, '確認清空');
+    if (!els.resetProgressDialog.open) els.resetProgressDialog.showModal();
+    window.setTimeout(function () {
+      const cancel = $('#reset-cancel');
+      if (cancel) cancel.focus();
+    }, 30);
+  }
+
+  async function submitResetProgress() {
+    if (state.resetSubmitting) return;
+    const user = state.resetTargetUser;
+    if (!user || !state.user || state.user.role !== 'admin') return;
+    const checkedInputs = els.resetScopesGrid
+      ? els.resetScopesGrid.querySelectorAll('input[type="checkbox"]:checked')
+      : [];
+    const scopes = [];
+    for (let i = 0; i < checkedInputs.length; i += 1) {
+      scopes.push(checkedInputs[i].value);
+    }
+    const clearShop = !!(els.resetClearShop && els.resetClearShop.checked);
+    const resetToolPoints = clearShop ? true : !!(els.resetToolPoints && els.resetToolPoints.checked);
+
+    els.resetFormError.hidden = true;
+    els.resetFormError.textContent = '';
+
+    if (!scopes.length && !clearShop) {
+      els.resetFormError.textContent = '請至少勾選 1 個學習工具，或勾選清空全部商城積分帳本';
+      els.resetFormError.hidden = false;
+      return;
+    }
+
+    const targetName = user.nickname || user.username;
+    const scopeNames = scopes.map(function (id) {
+      const found = RESET_SCOPES.find(function (item) { return item.id === id; });
+      return found ? found.label : id;
     });
+
+    state.resetSubmitting = true;
+    setButtonBusy(els.resetSubmit, true, '清空中…');
+    try {
+      await api('/platform/admin/users/' + encodeURIComponent(user.id) + '/reset', 'POST', {
+        scopes: scopes,
+        resetToolPoints: resetToolPoints,
+        clearShop: clearShop
+      });
+      closeDialog(els.resetProgressDialog);
+      state.shopLedger = null;
+      state.shopAdminRedemptions = null;
+      state.shopAdminItems = null;
+      const results = await Promise.all([
+        api('/admin/users'),
+        loadWorkspaceData()
+      ]);
+      state.adminUsers = results[0];
+      renderAll();
+      let msg = '';
+      if (scopeNames.length && clearShop) {
+        msg = '已清空 ' + targetName + ' 的進度（' + scopeNames.join('、') + '）及商城積分帳本';
+      } else if (scopeNames.length) {
+        msg = '已清空 ' + targetName + ' 的進度（' + scopeNames.join('、') + '）';
+      } else {
+        msg = '已清空 ' + targetName + ' 的全部商城積分帳本與兌換紀錄';
+      }
+      toast(msg);
+    } catch (error) {
+      if (error && error.status === 401) {
+        closeDialog(els.resetProgressDialog);
+        handleError(error);
+      } else {
+        els.resetFormError.textContent = (error && error.message) || '清空進度失敗，請再試一次';
+        els.resetFormError.hidden = false;
+      }
+    } finally {
+      state.resetSubmitting = false;
+      setButtonBusy(els.resetSubmit, false, '確認清空');
+    }
+  }
+
+  function resetProgress(id) {
+    openResetProgressDialog(id);
   }
 
   function deleteUser(id) {
@@ -3369,6 +3518,8 @@
     $('#member-ledger-close').addEventListener('click', function () { closeDialog(els.memberLedgerDialog); });
     $('#points-adjust-close').addEventListener('click', function () { closeDialog(els.pointsAdjustDialog); });
     $('#points-adjust-cancel').addEventListener('click', function () { closeDialog(els.pointsAdjustDialog); });
+    $('#reset-dialog-close').addEventListener('click', function () { closeDialog(els.resetProgressDialog); });
+    $('#reset-cancel').addEventListener('click', function () { closeDialog(els.resetProgressDialog); });
 
     [
       els.userDialog,
@@ -3377,7 +3528,8 @@
       els.shopItemDialog,
       els.orderHandleDialog,
       els.memberLedgerDialog,
-      els.pointsAdjustDialog
+      els.pointsAdjustDialog,
+      els.resetProgressDialog
     ].forEach(function (dialog) {
       dialog.addEventListener('click', function (event) {
         if (event.target === dialog) closeDialog(dialog);
@@ -3428,6 +3580,14 @@
       state.adjustMode = 'add';
       els.pointsAdjustError.hidden = true;
       els.pointsAdjustError.textContent = '';
+    });
+
+    els.resetProgressDialog.addEventListener('close', function () {
+      state.resetTargetUser = null;
+      state.resetSubmitting = false;
+      els.resetFormError.hidden = true;
+      els.resetFormError.textContent = '';
+      setButtonBusy(els.resetSubmit, false, '確認清空');
     });
 
     document.addEventListener('keydown', function (event) {
@@ -3492,7 +3652,13 @@
 
     const reset = event.target.closest('[data-reset-user]');
     if (reset) {
-      resetProgress(reset.getAttribute('data-reset-user'));
+      openResetProgressDialog(reset.getAttribute('data-reset-user'));
+      return;
+    }
+
+    const resetPreset = event.target.closest('[data-reset-preset]');
+    if (resetPreset) {
+      applyResetPreset(resetPreset.getAttribute('data-reset-preset'));
       return;
     }
 
@@ -3771,6 +3937,19 @@
   }
 
   function handleChange(event) {
+    if (event.target.id === 'reset-clear-shop') {
+      syncResetShopCheckboxes();
+      if (els.resetFormError) {
+        els.resetFormError.hidden = true;
+        els.resetFormError.textContent = '';
+      }
+      return;
+    }
+    if (event.target.name === 'resetScope' && els.resetFormError) {
+      els.resetFormError.hidden = true;
+      els.resetFormError.textContent = '';
+      return;
+    }
     if (event.target.id === 'admin-role') {
       state.adminRole = event.target.value;
       updateAdminResults();
@@ -3819,6 +3998,9 @@
     } else if (event.target.id === 'points-adjust-form') {
       event.preventDefault();
       submitPointsAdjust();
+    } else if (event.target.id === 'reset-progress-form') {
+      event.preventDefault();
+      submitResetProgress();
     }
   }
 

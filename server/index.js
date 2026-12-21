@@ -2,7 +2,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
-const { sendFile, jsonResponse, mimeTypes } = require('./core/http');
+const { sendFile, jsonResponse, parseBody, mimeTypes } = require('./core/http');
 const { createStore } = require('./core/store');
 const { createAuth, PUBLIC_API } = require('./core/auth');
 const { readTools } = require('./core/tools');
@@ -195,6 +195,200 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       jsonResponse(res, 200, listUsers(store.data));
+      return;
+    }
+
+    const adminResetMatch = pathname.match(/^\/api\/platform\/admin\/users\/([^/]+)\/reset$/);
+    if (adminResetMatch && req.method === 'POST') {
+      if (user.role !== 'admin') {
+        jsonResponse(res, 403, { error: '需要管理員權限' });
+        return;
+      }
+      let idStr;
+      try {
+        idStr = decodeURIComponent(adminResetMatch[1]);
+      } catch {
+        jsonResponse(res, 400, { error: '無效的用戶 ID' });
+        return;
+      }
+      const db = store.data;
+      const targetUser = (Array.isArray(db.users) ? db.users : []).find(u => String(u.id) === idStr);
+      if (!targetUser) {
+        jsonResponse(res, 404, { error: '用戶不存在' });
+        return;
+      }
+
+      let body;
+      try {
+        body = await parseBody(req);
+      } catch {
+        jsonResponse(res, 400, { error: '無效的請求' });
+        return;
+      }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        jsonResponse(res, 400, { error: '無效的請求' });
+        return;
+      }
+
+      const ALL_RESET_SCOPES = ['shizi', 'grammar', 'spell', 'idiom', 'sentence', 'math', 'gk', 'poetry'];
+      const ALLOWED_RESET_SCOPES = new Set(ALL_RESET_SCOPES);
+      const DRILL_RESET_SCOPES = new Set(['grammar', 'spell', 'idiom', 'sentence', 'math', 'gk']);
+
+      const rawScopes = body.scopes === undefined ? [] : body.scopes;
+      if (!Array.isArray(rawScopes)) {
+        jsonResponse(res, 400, { error: '包含不支援的清空項目' });
+        return;
+      }
+
+      let resolvedScopes;
+      if (rawScopes.includes('all')) {
+        if (rawScopes.some(s => s !== 'all' && (typeof s !== 'string' || !ALLOWED_RESET_SCOPES.has(s)))) {
+          jsonResponse(res, 400, { error: '包含不支援的清空項目' });
+          return;
+        }
+        resolvedScopes = ALL_RESET_SCOPES.slice();
+      } else {
+        if (rawScopes.some(s => typeof s !== 'string' || !ALLOWED_RESET_SCOPES.has(s))) {
+          jsonResponse(res, 400, { error: '包含不支援的清空項目' });
+          return;
+        }
+        resolvedScopes = Array.from(new Set(rawScopes));
+      }
+
+      const clearShop = body.clearShop === true;
+      if (resolvedScopes.length === 0 && !clearShop) {
+        jsonResponse(res, 400, { error: '請至少選擇一項要清空的進度' });
+        return;
+      }
+
+      const targetKey = String(targetUser.id);
+      const cleared = {
+        tools: {},
+        toolPointsRemoved: 0,
+        shopLedgerRemoved: 0,
+        shopRedemptionsRemoved: 0,
+        shopStockRestored: 0
+      };
+
+      for (const scope of resolvedScopes) {
+        if (scope === 'shizi') {
+          const progressList = Array.isArray(db.progress) ? db.progress : [];
+          const attemptsList = Array.isArray(db.attempts) ? db.attempts : [];
+          const beforeProgress = progressList.length;
+          const beforeAttempts = attemptsList.length;
+          db.progress = progressList.filter(p => !p || String(p.userId) !== targetKey);
+          db.attempts = attemptsList.filter(a => !a || String(a.userId) !== targetKey);
+          let assignmentsReset = 0;
+          if (Array.isArray(db.assignments)) {
+            for (const a of db.assignments) {
+              if (a && String(a.userId) === targetKey) {
+                if (a.done && Object.keys(a.done).length > 0) assignmentsReset += 1;
+                a.done = {};
+              }
+            }
+          }
+          cleared.tools.shizi = {
+            progressRemoved: beforeProgress - db.progress.length,
+            attemptsRemoved: beforeAttempts - db.attempts.length,
+            assignmentsReset
+          };
+        } else if (DRILL_RESET_SCOPES.has(scope)) {
+          const toolData = db[scope];
+          if (toolData && typeof toolData === 'object') {
+            const masteryList = Array.isArray(toolData.mastery) ? toolData.mastery : [];
+            const taskMasteryList = Array.isArray(toolData.taskMastery) ? toolData.taskMastery : [];
+            const attemptsList = Array.isArray(toolData.attempts) ? toolData.attempts : [];
+            const beforeMastery = masteryList.length;
+            const beforeTaskMastery = taskMasteryList.length;
+            const beforeAttempts = attemptsList.length;
+            toolData.mastery = masteryList.filter(r => !r || String(r.userId) !== targetKey);
+            toolData.taskMastery = taskMasteryList.filter(r => !r || String(r.userId) !== targetKey);
+            toolData.attempts = attemptsList.filter(a => !a || String(a.userId) !== targetKey);
+            let pathStateReset = false;
+            if (
+              toolData.pathState &&
+              typeof toolData.pathState === 'object' &&
+              Object.prototype.hasOwnProperty.call(toolData.pathState, targetKey)
+            ) {
+              delete toolData.pathState[targetKey];
+              pathStateReset = true;
+            }
+            cleared.tools[scope] = {
+              masteryRemoved: beforeMastery - toolData.mastery.length,
+              taskMasteryRemoved: beforeTaskMastery - toolData.taskMastery.length,
+              attemptsRemoved: beforeAttempts - toolData.attempts.length,
+              pathStateReset
+            };
+          } else {
+            cleared.tools[scope] = {
+              masteryRemoved: 0,
+              taskMasteryRemoved: 0,
+              attemptsRemoved: 0,
+              pathStateReset: false
+            };
+          }
+        } else if (scope === 'poetry') {
+          const poetryData = db.poetry;
+          if (poetryData && typeof poetryData === 'object') {
+            const progressList = Array.isArray(poetryData.progress) ? poetryData.progress : [];
+            const attemptsList = Array.isArray(poetryData.attempts) ? poetryData.attempts : [];
+            const beforeProgress = progressList.length;
+            const beforeAttempts = attemptsList.length;
+            poetryData.progress = progressList.filter(r => !r || String(r.userId) !== targetKey);
+            poetryData.attempts = attemptsList.filter(a => !a || String(a.userId) !== targetKey);
+            cleared.tools.poetry = {
+              progressRemoved: beforeProgress - poetryData.progress.length,
+              attemptsRemoved: beforeAttempts - poetryData.attempts.length
+            };
+          } else {
+            cleared.tools.poetry = {
+              progressRemoved: 0,
+              attemptsRemoved: 0
+            };
+          }
+        }
+      }
+
+      if (body.resetToolPoints === true && !clearShop) {
+        for (const scope of resolvedScopes) {
+          cleared.toolPointsRemoved += points.removeUserTool(targetUser.id, scope);
+        }
+      }
+
+      if (clearShop) {
+        const ledgerBefore = Array.isArray(db.shopPointsLedger) ? db.shopPointsLedger.length : 0;
+        points.removeUser(targetUser.id);
+        cleared.shopLedgerRemoved = ledgerBefore - (Array.isArray(db.shopPointsLedger) ? db.shopPointsLedger.length : 0);
+
+        const redemptions = Array.isArray(db.shopRedemptions) ? db.shopRedemptions : [];
+        const shopItems = Array.isArray(db.shopItems) ? db.shopItems : [];
+        const itemsById = new Map(shopItems.map(item => [String(item.id), item]));
+        let redemptionsRemoved = 0;
+        let stockRestored = 0;
+        db.shopRedemptions = redemptions.filter(r => {
+          if (!r || String(r.userId) !== targetKey) return true;
+          redemptionsRemoved += 1;
+          if (r.status === 'pending') {
+            const item = itemsById.get(String(r.itemId));
+            if (item && item.stock !== null && item.stock !== undefined && Number.isFinite(Number(item.stock))) {
+              item.stock = Number(item.stock) + 1;
+              stockRestored += 1;
+            }
+          }
+          return false;
+        });
+        cleared.shopRedemptionsRemoved = redemptionsRemoved;
+        cleared.shopStockRestored = stockRestored;
+      }
+
+      await store.save();
+      jsonResponse(res, 200, {
+        success: true,
+        userId: targetUser.id,
+        scopes: resolvedScopes,
+        clearShop,
+        cleared
+      });
       return;
     }
 

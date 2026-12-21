@@ -321,6 +321,21 @@ function createPoints({ db, saveData, rootDir } = {}) {
     }
   }
 
+  function removeUserTool(userId, toolId) {
+    const key = String(userId);
+    const tool = String(toolId);
+    const prefix = `${key}:${tool}:`;
+    const before = db.shopPointsLedger.length;
+    db.shopPointsLedger = db.shopPointsLedger.filter(
+      e => !(String(e.userId) === key && e.toolId === tool && e.type === 'mastery')
+    );
+    const removed = before - db.shopPointsLedger.length;
+    for (const rk of Array.from(rewardedKeys)) {
+      if (rk.startsWith(prefix)) rewardedKeys.delete(rk);
+    }
+    return removed;
+  }
+
   async function migrateLegacyMastery(opts = {}) {
     let progressChanged = false;
     const progressList = Array.isArray(db.progress) ? db.progress : [];
@@ -440,6 +455,7 @@ function createPoints({ db, saveData, rootDir } = {}) {
     getBalance,
     getTransactions,
     removeUser,
+    removeUserTool,
     migrateLegacyMastery
   };
 }

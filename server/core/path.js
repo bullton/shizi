@@ -335,14 +335,16 @@ function evaluateChapters(chapters, masteryMap, userState, today) {
         unlocked = true;
       } else if (mastered > 0 || unlockedSet.has(String(unit.id))) {
         unlocked = true;
-      } else if (
-        prev && (
+      } else if (prev) {
+        const attemptThreshold = Math.min(12, Math.max(1, Math.ceil(prev.total * 0.6)));
+        const masteryThreshold = Math.min(8, Math.max(1, Math.ceil(prev.total * 0.5)));
+        if (
           prev.total === 0 ||
-          prev.attempted >= Math.max(1, Math.ceil(prev.total * 0.6)) ||
-          prev.mastered >= Math.max(1, Math.ceil(prev.total * 0.5))
-        )
-      ) {
-        unlocked = true;
+          prev.attempted >= attemptThreshold ||
+          prev.mastered >= masteryThreshold
+        ) {
+          unlocked = true;
+        }
       }
 
       const stars = masteryPct >= 85 && total > 0

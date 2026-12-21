@@ -55,7 +55,7 @@
 :root [hidden]:where(:not([hidden="until-found" i])) { display: none; }
 /* /OD-LAYOUT-PRIMITIVES v1 */
 </style>
-<link rel="stylesheet" href="/hub/hub.css?v=20261219-2">
+<link rel="stylesheet" href="/hub/hub.css?v=20261221-1">
 </head>
 <body>
 <a class="skip-link" href="#main">跳至主要內容</a>
@@ -411,9 +411,51 @@
   </div>
 </dialog>
 
+<dialog class="dialog" id="reset-progress-dialog" aria-labelledby="reset-dialog-title">
+  <div class="dialog-head">
+    <div>
+      <p class="eyebrow">進度重置（測試／管理）</p>
+      <h2 id="reset-dialog-title">清空學習進度</h2>
+    </div>
+    <button class="icon-btn" id="reset-dialog-close" type="button" aria-label="關閉">
+      <svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" style="--od-icon-size:18px"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <div class="dialog-body">
+    <div class="dialog-user" id="reset-user-summary"></div>
+    <form id="reset-progress-form" novalidate>
+      <div class="reset-presets" role="group" aria-label="快速選取工具範圍">
+        <button class="btn btn-ghost btn-sm reset-preset-btn" type="button" data-reset-preset="pilot">僅選進階試點（文法＋拆詞）</button>
+        <button class="btn btn-ghost btn-sm reset-preset-btn" type="button" data-reset-preset="all">全選全部工具</button>
+        <button class="btn btn-ghost btn-sm reset-preset-btn" type="button" data-reset-preset="none">取消全選</button>
+      </div>
+      <fieldset class="reset-fieldset">
+        <legend class="field-label">選擇要清空進度的學習工具</legend>
+        <div class="reset-scope-grid" id="reset-scopes-grid"></div>
+      </fieldset>
+      <div class="reset-shop-box">
+        <label class="reset-shop-item">
+          <input id="reset-tool-points" type="checkbox" checked>
+          <span>同步重置已選工具的商城掌握積分領取紀錄（重測時可重新獲得 +5 / +30 分）</span>
+        </label>
+        <label class="reset-shop-item is-danger">
+          <input id="reset-clear-shop" type="checkbox">
+          <span>清空該用戶全部商城積分帳本與兌換紀錄（含家長獎懲，待核銷限量庫存將自動回補）</span>
+        </label>
+      </div>
+      <p class="field-error" id="reset-form-error" role="alert" hidden></p>
+      <p class="reset-warn-note">帳戶本身會保留，所選進度清空後無法復原。</p>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" id="reset-cancel" type="button">取消</button>
+        <button class="btn btn-danger" id="reset-submit" type="submit">確認清空</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 <div class="sr-only" id="live" role="status" aria-live="polite"></div>
 
-<script src="/hub/hub.js?v=20261219-2" defer></script>
+<script src="/hub/hub.js?v=20261221-1" defer></script>
 </body>
 </html>

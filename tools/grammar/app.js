@@ -10,6 +10,7 @@
     pathError: '',
     hallTab: 'path',
     expandedUnitId: null,
+    expandedChapters: new Set(),
     startingPath: false,
     savingPrefs: false,
     lastPathParams: null,
@@ -560,11 +561,15 @@
     const wrongDueCount = Number(unit.wrongDueCount) || 0;
     const tip = unit.ruleTip ? '<p class="path-popover-tip"><strong>語法要點：</strong>' + esc(unit.ruleTip) + '</p>' : '';
     const sub = unit.subtitle ? '<p class="path-popover-sub">' + esc(unit.subtitle) + '</p>' : '';
+    const tierNum = Number(unit.tier) || 1;
+    const tierBadge = unit.tierLabel
+      ? '<span class="path-tier-pill ' + (tierNum >= 2 ? 'is-adv' : 'is-intro') + '">' + esc(unit.tierLabel) + '</span>'
+      : '';
 
     if (unit.unlocked) {
       return '<div class="path-popover" role="region" aria-label="' + esc(unit.title) + ' 關卡詳情">' +
         '<div class="path-popover-head">' +
-          '<h4>' + esc(unit.title) + '</h4>' +
+          '<div class="path-popover-title-wrap"><h4>' + esc(unit.title) + '</h4>' + tierBadge + '</div>' +
           '<button type="button" class="path-popover-close" data-unit-close aria-label="關閉">×</button>' +
         '</div>' +
         sub + tip +
@@ -579,7 +584,7 @@
 
     return '<div class="path-popover is-locked" role="region" aria-label="' + esc(unit.title) + ' 關卡未解鎖">' +
       '<div class="path-popover-head">' +
-        '<h4>🔒 ' + esc(unit.title) + '</h4>' +
+        '<div class="path-popover-title-wrap"><h4>🔒 ' + esc(unit.title) + '</h4>' + tierBadge + '</div>' +
         '<button type="button" class="path-popover-close" data-unit-close aria-label="關閉">×</button>' +
       '</div>' +
       sub + tip +
@@ -588,6 +593,48 @@
         '<span>共 ' + Number(unit.total || 0) + ' 題</span>' +
       '</div>' +
       '<button type="button" class="btn btn-review" data-path-placement="' + esc(unit.id) + '"' + (state.startingPath ? ' disabled' : '') + '>🚀 參加跳級測試（5 題 ≥ 80% 立即解鎖）</button>' +
+    '</div>';
+  }
+
+  function pathStepHTML(entry, path, preferredCount, circumference, showTierLabel) {
+    const unit = entry.unit;
+    const stepNumber = entry.stepNumber;
+    const pos = entry.pos;
+    const status = unit.status || (unit.unlocked ? 'active' : 'locked');
+    const isCurrent = String(unit.id) === String(path.currentUnitId || '');
+    const masteryPct = Math.max(0, Math.min(100, Number(unit.masteryPct) || 0));
+    const ringPct = status === 'locked' ? 0 : masteryPct;
+    const dashOffset = circumference * (1 - ringPct / 100);
+    const dueCount = Number(unit.dueCount) || 0;
+    const expanded = String(state.expandedUnitId || '') === String(unit.id);
+    const centerIcon = status === 'crowned' ? '👑' : (status === 'locked' ? '🔒' : String(stepNumber));
+    const tierNum = Number(unit.tier) || 1;
+    const tierTag = showTierLabel && unit.tierLabel
+      ? '<span class="path-tier-pill ' + (tierNum >= 2 ? 'is-adv' : 'is-intro') + '">' + esc(unit.tierLabel) + '</span>'
+      : '';
+
+    return '<div class="path-step pos-' + pos + '">' +
+      '<div class="path-node-wrap is-' + esc(status) + '">' +
+        (isCurrent ? '<span class="path-start-flag" aria-hidden="true">開始</span>' : '') +
+        '<button type="button" class="path-node is-' + esc(status) + (isCurrent ? ' is-current' : '') + '" data-unit-toggle="' + esc(unit.id) + '" aria-expanded="' + (expanded ? 'true' : 'false') + '" aria-label="' + esc(unit.title) + (unit.tierLabel ? '（' + esc(unit.tierLabel) + '）' : '') + '，掌握 ' + Number(unit.mastered || 0) + ' / ' + Number(unit.total || 0) + ' 題' + (status === 'locked' ? '，未解鎖' : '') + '">' +
+          '<svg class="path-ring" viewBox="0 0 86 86" aria-hidden="true">' +
+            '<circle class="path-ring-bg" cx="43" cy="43" r="38"></circle>' +
+            '<circle class="path-ring-fill" cx="43" cy="43" r="38" stroke-dasharray="' + circumference.toFixed(2) + '" stroke-dashoffset="' + dashOffset.toFixed(2) + '"></circle>' +
+          '</svg>' +
+          '<span class="path-node-core" aria-hidden="true">' + centerIcon + '</span>' +
+          (dueCount > 0 && unit.unlocked ? '<span class="node-due-dot" title="待複習 ' + dueCount + ' 題">' + dueCount + '</span>' : '') +
+        '</button>' +
+        '<div class="path-node-label">' +
+          '<span class="path-node-title">' + esc(unit.title) + '</span>' +
+          '<div class="path-node-meta">' +
+            tierTag +
+            '<span>' + Number(unit.mastered || 0) + '/' + Number(unit.total || 0) + ' 題</span>' +
+            (unit.unlocked ? starsHTML(unit.stars) : '') +
+            (dueCount > 0 && unit.unlocked ? '<span class="due-mini-pill">待複習 ' + dueCount + '</span>' : '') +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+      (expanded ? unitPopoverHTML(unit, preferredCount) : '') +
     '</div>';
   }
 
@@ -600,51 +647,109 @@
     }
     const preferredCount = Number((path.daily && path.daily.preferredCount) || 10);
     const circumference = 2 * Math.PI * 38;
+    const ADV_COLLAPSE_LIMIT = 6;
     let globalIndex = 0;
 
-    els.pathMap.innerHTML = '<div class="path-map">' + chapters.map(chapter => {
+    els.pathMap.innerHTML = '<div class="path-map">' + chapters.map((chapter, chapterIdx) => {
       const units = Array.isArray(chapter.units) ? chapter.units : [];
       const chTotal = Number(chapter.total) || 0;
       const chMastered = Number(chapter.mastered) || 0;
       const chPct = chTotal ? Math.max(0, Math.min(100, Math.round((chMastered / chTotal) * 100))) : 0;
+      const chapterKey = chapter.id != null ? String(chapter.id) : String(chapter.title || ('ch-' + chapterIdx));
 
-      const stepsHTML = units.map(unit => {
+      const introEntries = [];
+      const advEntries = [];
+      units.forEach(unit => {
         globalIndex += 1;
-        const pos = (globalIndex - 1) % 4;
-        const status = unit.status || (unit.unlocked ? 'active' : 'locked');
-        const isCurrent = String(unit.id) === String(path.currentUnitId || '');
-        const masteryPct = Math.max(0, Math.min(100, Number(unit.masteryPct) || 0));
-        const ringPct = status === 'locked' ? 0 : masteryPct;
-        const dashOffset = circumference * (1 - ringPct / 100);
-        const dueCount = Number(unit.dueCount) || 0;
-        const expanded = String(state.expandedUnitId || '') === String(unit.id);
-        const centerIcon = status === 'crowned' ? '👑' : (status === 'locked' ? '🔒' : String(globalIndex));
+        const entry = {
+          unit,
+          stepNumber: globalIndex,
+          pos: (globalIndex - 1) % 4
+        };
+        if ((Number(unit.tier) || 1) >= 2) {
+          advEntries.push(entry);
+        } else {
+          introEntries.push(entry);
+        }
+      });
 
-        return '<div class="path-step pos-' + pos + '">' +
-          '<div class="path-node-wrap is-' + esc(status) + '">' +
-            (isCurrent ? '<span class="path-start-flag" aria-hidden="true">開始</span>' : '') +
-            '<button type="button" class="path-node is-' + esc(status) + (isCurrent ? ' is-current' : '') + '" data-unit-toggle="' + esc(unit.id) + '" aria-expanded="' + (expanded ? 'true' : 'false') + '" aria-label="' + esc(unit.title) + '，掌握 ' + Number(unit.mastered || 0) + ' / ' + Number(unit.total || 0) + ' 題' + (status === 'locked' ? '，未解鎖' : '') + '">' +
-              '<svg class="path-ring" viewBox="0 0 86 86" aria-hidden="true">' +
-                '<circle class="path-ring-bg" cx="43" cy="43" r="38"></circle>' +
-                '<circle class="path-ring-fill" cx="43" cy="43" r="38" stroke-dasharray="' + circumference.toFixed(2) + '" stroke-dashoffset="' + dashOffset.toFixed(2) + '"></circle>' +
-              '</svg>' +
-              '<span class="path-node-core" aria-hidden="true">' + centerIcon + '</span>' +
-              (dueCount > 0 && unit.unlocked ? '<span class="node-due-dot" title="待複習 ' + dueCount + ' 題">' + dueCount + '</span>' : '') +
-            '</button>' +
-            '<div class="path-node-label">' +
-              '<span class="path-node-title">' + esc(unit.title) + '</span>' +
-              '<div class="path-node-meta">' +
-                '<span>' + Number(unit.mastered || 0) + '/' + Number(unit.total || 0) + ' 題</span>' +
-                (unit.unlocked ? starsHTML(unit.stars) : '') +
-                (dueCount > 0 && unit.unlocked ? '<span class="due-mini-pill">待複習 ' + dueCount + '</span>' : '') +
+      const isSpiral = introEntries.length > 0 && advEntries.length > 0;
+      let trackBodyHTML = '';
+
+      if (!isSpiral) {
+        const allEntries = introEntries.concat(advEntries);
+        const stepsHTML = allEntries.map(entry => pathStepHTML(entry, path, preferredCount, circumference, false)).join('');
+        trackBodyHTML = '<div class="path-track">' + stepsHTML + '</div>';
+      } else {
+        const introMastered = introEntries.reduce((sum, entry) => sum + (Number(entry.unit.mastered) || 0), 0);
+        const introTotal = introEntries.reduce((sum, entry) => sum + (Number(entry.unit.total) || 0), 0);
+        const advMastered = advEntries.reduce((sum, entry) => sum + (Number(entry.unit.mastered) || 0), 0);
+        const advTotal = advEntries.reduce((sum, entry) => sum + (Number(entry.unit.total) || 0), 0);
+
+        const introStepsHTML = introEntries.map((entry, idx) =>
+          pathStepHTML(Object.assign({}, entry, { pos: idx % 4 }), path, preferredCount, circumference, false)
+        ).join('');
+
+        const canCollapse = advEntries.length > ADV_COLLAPSE_LIMIT;
+        const isExpanded = state.expandedChapters.has(chapterKey);
+        let visibleAdv = advEntries;
+        let windowStart = 0;
+
+        if (canCollapse && !isExpanded) {
+          let focusIdx = advEntries.findIndex(entry => String(entry.unit.id) === String(path.currentUnitId || ''));
+          if (focusIdx < 0) {
+            for (let k = advEntries.length - 1; k >= 0; k -= 1) {
+              if (advEntries[k].unit.unlocked) {
+                focusIdx = k;
+                break;
+              }
+            }
+          }
+          if (focusIdx < 0) focusIdx = 0;
+          windowStart = Math.max(0, Math.min(advEntries.length - ADV_COLLAPSE_LIMIT, focusIdx - 2));
+          visibleAdv = advEntries.slice(windowStart, windowStart + ADV_COLLAPSE_LIMIT);
+        }
+
+        const advStepsHTML = visibleAdv.map((entry, idx) =>
+          pathStepHTML(Object.assign({}, entry, { pos: (windowStart + idx) % 4 }), path, preferredCount, circumference, true)
+        ).join('');
+
+        const moreWrapHTML = canCollapse
+          ? '<div class="path-more-wrap">' +
+              (!isExpanded
+                ? '<span class="path-more-hint">目前顯示第 ' + (windowStart + 1) + '–' + (windowStart + visibleAdv.length) + ' 關，其餘進階關卡已收起</span>'
+                : '<span class="path-more-hint">已展開全部 ' + advEntries.length + ' 關進階強化關卡</span>') +
+              '<button type="button" class="btn btn-soft path-more-btn" data-chapter-expand="' + esc(chapterKey) + '" aria-expanded="' + (isExpanded ? 'true' : 'false') + '">' +
+                (isExpanded ? '收起部分進階關卡' : '展開全部進階關卡（共 ' + advEntries.length + ' 關）') +
+              '</button>' +
+            '</div>'
+          : '';
+
+        trackBodyHTML =
+          '<div class="path-group path-group-intro">' +
+            '<div class="path-group-head">' +
+              '<div class="path-group-title">' +
+                '<span class="path-group-badge is-intro">🌱 入門階</span>' +
+                '<span class="path-group-desc">每語法點 15 題小關卡，輕鬆打通全章基礎</span>' +
               '</div>' +
+              '<span class="path-group-meta">' + introEntries.length + ' 關 · ' + introMastered + '/' + introTotal + ' 題</span>' +
             '</div>' +
+            '<div class="path-track">' + introStepsHTML + '</div>' +
           '</div>' +
-          (expanded ? unitPopoverHTML(unit, preferredCount) : '') +
-        '</div>';
-      }).join('');
+          '<div class="path-group path-group-adv">' +
+            '<div class="path-group-head is-adv">' +
+              '<div class="path-group-title">' +
+                '<span class="path-group-badge is-adv">🌿 進階強化階</span>' +
+                '<span class="path-group-desc">每關 20 題螺旋深化，鞏固易錯與長難題</span>' +
+              '</div>' +
+              '<span class="path-group-meta">' + advEntries.length + ' 關 · ' + advMastered + '/' + advTotal + ' 題</span>' +
+            '</div>' +
+            '<div class="path-track">' + advStepsHTML + '</div>' +
+            moreWrapHTML +
+          '</div>';
+      }
 
-      return '<section class="path-chapter">' +
+      return '<section class="path-chapter' + (isSpiral ? ' is-spiral' : '') + '">' +
         '<header class="chapter-banner">' +
           '<div class="chapter-banner-copy">' +
             '<h3>' + esc(chapter.title) + '</h3>' +
@@ -655,7 +760,7 @@
             '<div class="chapter-progress-bar" aria-hidden="true"><i style="width:' + chPct + '%"></i></div>' +
           '</div>' +
         '</header>' +
-        '<div class="path-track">' + stepsHTML + '</div>' +
+        trackBodyHTML +
       '</section>';
     }).join('') + '</div>';
   }
@@ -2041,6 +2146,15 @@
     const pathStart = event.target.closest('[data-path-start]');
     if (pathStart) {
       startPath(pathStart.getAttribute('data-path-start'));
+      return;
+    }
+
+    const chapterExpand = event.target.closest('[data-chapter-expand]');
+    if (chapterExpand) {
+      const key = chapterExpand.getAttribute('data-chapter-expand');
+      if (state.expandedChapters.has(key)) state.expandedChapters.delete(key);
+      else state.expandedChapters.add(key);
+      if (state.path) renderPathMap(state.path);
       return;
     }
 
