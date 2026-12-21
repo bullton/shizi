@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>文法花園 · Grammar Garden</title>
-<link rel="stylesheet" href="style.css?v=20261105-12">
+<link rel="stylesheet" href="style.css?v=20261221-1">
 </head>
 <body>
 <div class="app" id="app">
@@ -54,19 +54,33 @@
           </div>
         </header>
 
-        <div class="section-head">
-          <div>
-            <h2>任務花圃</h2>
-            <p>完成任務，把每一道題練到「已掌握」。</p>
+        <div class="hall-tabs-bar">
+          <div class="hall-tabs" role="tablist" aria-label="練習模式">
+            <button type="button" class="hall-tab is-active" id="hall-tab-path" data-hall-tab="path" role="tab" aria-selected="true" aria-controls="hall-path-panel">🌱 進階花徑</button>
+            <button type="button" class="hall-tab" id="hall-tab-tasks" data-hall-tab="tasks" role="tab" aria-selected="false" aria-controls="hall-tasks-panel">📋 家長任務 <span class="tab-badge" id="tasks-tab-badge" hidden>0</span></button>
           </div>
           <button type="button" class="btn btn-soft" id="hall-parent-btn">管理設定</button>
         </div>
-        <div class="task-grid" id="task-grid"></div>
+
+        <div class="hall-panel" id="hall-path-panel" role="tabpanel" aria-labelledby="hall-tab-path">
+          <div id="path-dashboard"></div>
+          <div id="path-map"></div>
+        </div>
+
+        <div class="hall-panel" id="hall-tasks-panel" role="tabpanel" aria-labelledby="hall-tab-tasks" hidden>
+          <div class="section-head">
+            <div>
+              <h2>任務花圃</h2>
+              <p>完成任務，把每一道題練到「已掌握」。</p>
+            </div>
+          </div>
+          <div class="task-grid" id="task-grid"></div>
+        </div>
       </section>
 
       <section id="round-view" class="round-view" hidden>
         <div class="round-top">
-          <button type="button" class="text-btn" id="quit-round">← 返回任務</button>
+          <button type="button" class="text-btn" id="quit-round">← 返回進階花徑</button>
           <div class="round-progress">
             <span id="round-progress-text">1 / 10</span>
             <span class="progress-track"><span id="round-progress-bar"></span></span>
@@ -75,7 +89,10 @@
         </div>
 
         <div class="question-stage">
-          <p class="node-label" id="question-node"></p>
+          <div class="question-meta-row">
+            <p class="node-label" id="question-node"></p>
+            <span class="srs-badge" id="question-srs-tag" hidden></span>
+          </div>
           <h2 class="question-stem" id="question-stem"></h2>
           <p class="retry-note" id="retry-note" hidden>這題剛才答錯了，留意題眼，再試一次。</p>
           <div class="options" id="options"></div>
@@ -91,6 +108,7 @@
           </div>
           <p class="rule-tip" id="feedback-tip"></p>
           <p class="explain" id="feedback-explain"></p>
+          <p class="srs-schedule" id="feedback-srs" hidden></p>
           <button type="button" class="btn btn-primary" id="feedback-continue">下一題</button>
         </div>
       </section>
@@ -99,12 +117,13 @@
         <div class="summary-card">
           <p class="eyebrow">Round Complete</p>
           <h1 id="summary-title">這一輪完成了</h1>
+          <div class="summary-banner" id="summary-banner" hidden></div>
           <div class="summary-stats" id="summary-stats"></div>
           <div class="summary-progress" id="summary-progress"></div>
           <div class="summary-wrong" id="summary-wrong"></div>
           <div class="summary-actions">
             <button type="button" class="btn btn-primary" id="summary-again">再練一輪</button>
-            <button type="button" class="btn btn-ghost" id="summary-back">返回任務花圃</button>
+            <button type="button" class="btn btn-ghost" id="summary-back">返回進階花徑</button>
           </div>
         </div>
       </section>
@@ -148,6 +167,6 @@
 
   <div class="toast" id="toast" hidden></div>
 </div>
-<script src="app.js?v=20261123-1" defer></script>
+<script src="app.js?v=20261221-2" defer></script>
 </body>
 </html>

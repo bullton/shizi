@@ -2,14 +2,30 @@ const fs = require('fs');
 const path = require('path');
 const { jsonResponse, parseBody } = require('../core/http');
 const { generateId } = require('../core/ids');
-const { createDrill, shuffle } = require('../core/drill');
+const { createDrill, hkDate, shuffle } = require('../core/drill');
 const { listUsers, resolveUserIds } = require('../core/delegation');
+const {
+  updateSrs,
+  getUserPathState,
+  updateUserPathPrefs,
+  computeDailyStats,
+  computeForecast,
+  buildPathOverview,
+  selectPathQuestions
+} = require('../core/path');
 
 const SEED_VERSION = 3;
 const THEME_ORDER = [
   'nature', 'food', 'body', 'family', 'school', 'home',
   'city', 'sport', 'emotion', 'time', 'action', 'describe', 'core'
 ];
+const SPELL_SEAS = [
+  { level: 1, id: 'sea-1', title: '第一海域 · L1 啟航詞庫', subtitle: '基礎高頻與生活入門詞彙' },
+  { level: 2, id: 'sea-2', title: '第二海域 · L2 探索詞庫', subtitle: '進階生活與日常表達詞彙' },
+  { level: 3, id: 'sea-3', title: '第三海域 · L3 遠航詞庫', subtitle: '高階核心與挑戰詞彙' }
+];
+const CORE_CHUNK_SIZE = 20;
+const PATH_SESSION_TTL_MS = 4 * 60 * 60 * 1000;
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -149,6 +165,89 @@ function createSpellTool({ rootDir, toolDir, db, saveData: storeSave, dataExists
     return spell.questions.filter(question => question.status !== false);
   }
 
+  function buildSpellChapters() {
+    const active = activeQuestions();
+    const byLevelTheme = new Map();
+    active.forEach(question => {
+      const level = Number(question.level) || 1;
+      const theme = String(question.node_id || 'core');
+      const key = level + '|' + theme;
+      let list = byLevelTheme.get(key);
+      if (!list) {
+        list = [];
+        byLevelTheme.set(key, list);
+      }
+      list.push(question);
+    });
+    byLevelTheme.forEach(list => {
+      list.sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || String(a.question_id).localeCompare(String(b.question_id)));
+    });
+
+    const nonCoreThemes = THEME_ORDER.filter(theme => theme !== 'core');
+    return SPELL_SEAS.map(sea => {
+      const units = [];
+      nonCoreThemes.forEach(theme => {
+        const list = byLevelTheme.get(sea.level + '|' + theme);
+        if (!list || !list.length) return;
+        units.push({
+          id: 'L' + sea.level + '_' + theme,
+          title: themeLabels.get(theme) || theme,
+          subtitle: 'L' + sea.level + ' 主題詞',
+          theme,
+          level: sea.level,
+          questionIds: list.map(q => q.question_id),
+          previewWords: list.slice(0, 3).map(q => q.word)
+        });
+      });
+
+      const coreList = byLevelTheme.get(sea.level + '|core') || [];
+      for (let i = 0; i < coreList.length; i += CORE_CHUNK_SIZE) {
+        const slice = coreList.slice(i, i + CORE_CHUNK_SIZE);
+        const chunkIndex = Math.floor(i / CORE_CHUNK_SIZE) + 1;
+        const start = i + 1;
+        const end = i + slice.length;
+        units.push({
+          id: 'L' + sea.level + '_core_' + chunkIndex,
+          title: '核心航段 ' + chunkIndex,
+          subtitle: 'L' + sea.level + ' 核心詞 #' + start + '-' + end,
+          theme: 'core',
+          level: sea.level,
+          questionIds: slice.map(q => q.question_id),
+          previewWords: slice.slice(0, 3).map(q => q.word)
+        });
+      }
+
+      return {
+        id: sea.id,
+        level: sea.level,
+        title: sea.title,
+        subtitle: sea.subtitle,
+        units
+      };
+    });
+  }
+
+  function userMasteryMap(userId) {
+    const map = new Map();
+    const userKey = String(userId);
+    spell.mastery.forEach(record => {
+      if (String(record.userId) === userKey) {
+        map.set(String(record.question_id), record);
+      }
+    });
+    return map;
+  }
+
+  const pathSessions = new Map();
+  let pathSessionSeq = 0;
+
+  function prunePathSessions() {
+    const cutoff = Date.now() - PATH_SESSION_TTL_MS;
+    for (const [id, session] of pathSessions.entries()) {
+      if (session.createdAt < cutoff) pathSessions.delete(id);
+    }
+  }
+
   function fullWord(question) {
     return {
       id: question.question_id,
@@ -195,31 +294,38 @@ function createSpellTool({ rootDir, toolDir, db, saveData: storeSave, dataExists
     return order.every((id, index) => String(id) === 's' + index);
   }
 
-  function applyRecord(record, correct, passStreak) {
+  function applyRecord(record, correct, passStreak, practicedAt) {
+    const nowIso = practicedAt || new Date().toISOString();
+    const prevLast = record.last_practiced_at || null;
+    const prevDate = prevLast ? hkDate(prevLast) : null;
+    const today = hkDate(nowIso);
     const previousBox = record.box_level || 0;
+    const srs = updateSrs(record, correct, nowIso, prevLast);
+
     record.total_attempts = (record.total_attempts || 0) + 1;
-    record.last_practiced_at = new Date().toISOString();
+    record.last_practiced_at = nowIso;
     if (!correct) {
       record.total_wrong = (record.total_wrong || 0) + 1;
       record.consecutive_correct = 0;
       record.box_level = 0;
       record.mastered_at = null;
-      return { boxLevel: 0, becameMastered: false };
+      return { boxLevel: 0, becameMastered: false, srs };
     }
     record.consecutive_correct = (record.consecutive_correct || 0) + 1;
     if (previousBox === 3) {
       record.box_level = 3;
-      if (!record.mastered_at) record.mastered_at = record.last_practiced_at;
-    } else if (record.consecutive_correct >= passStreak) {
+      if (!record.mastered_at) record.mastered_at = nowIso;
+    } else if (prevDate && prevDate !== today && record.consecutive_correct >= passStreak) {
       record.box_level = 3;
-      record.mastered_at = record.last_practiced_at;
+      record.mastered_at = nowIso;
     } else {
       record.box_level = Math.min(2, Math.max(1, previousBox + 1));
       record.mastered_at = null;
     }
     return {
       boxLevel: record.box_level,
-      becameMastered: record.box_level === 3 && previousBox !== 3
+      becameMastered: record.box_level === 3 && previousBox !== 3,
+      srs
     };
   }
 
@@ -250,17 +356,17 @@ function createSpellTool({ rootDir, toolDir, db, saveData: storeSave, dataExists
     const correct = !reveal && isCorrectOrder(question, body.order);
     const responseTime = clamp(Number(body.responseTime) || 0, 0, 300000);
     const passStreak = task ? clamp(parseInt(task.pass_streak, 10) || 2, 2, 6) : 2;
+    const now = new Date().toISOString();
 
     const globalRecord = drill.ensureMastery(user.id, question.question_id);
-    const globalResult = applyRecord(globalRecord, correct, passStreak);
+    const globalResult = applyRecord(globalRecord, correct, passStreak, now);
 
     let taskResult = null;
     if (task) {
       const taskRecord = drill.ensureTaskMastery(user.id, task.task_id, question.question_id);
-      taskResult = applyRecord(taskRecord, correct, passStreak);
+      taskResult = applyRecord(taskRecord, correct, passStreak, now);
     }
 
-    const now = new Date().toISOString();
     let pointsAwarded = 0;
     if (points && globalResult.becameMastered) {
       const awardRes = points.awardMastery({
@@ -271,6 +377,24 @@ function createSpellTool({ rootDir, toolDir, db, saveData: storeSave, dataExists
         at: now
       });
       pointsAwarded = awardRes.awarded;
+    }
+
+    const sessionId = body.sessionId ? String(body.sessionId) : '';
+    if (sessionId) {
+      const session = pathSessions.get(sessionId);
+      const qKey = String(question.question_id);
+      if (
+        session &&
+        String(session.userId) === String(user.id) &&
+        session.expectedIds.has(qKey) &&
+        !session.answeredIds.has(qKey)
+      ) {
+        session.answeredIds.add(qKey);
+        if (correct) session.correctCount += 1;
+        else session.wrongCount += 1;
+        if (globalResult.becameMastered) session.masteredCount += 1;
+        session.pointsAwarded += pointsAwarded;
+      }
     }
 
     spell.attempts.push({
@@ -291,6 +415,7 @@ function createSpellTool({ rootDir, toolDir, db, saveData: storeSave, dataExists
         becameMastered: taskResult ? taskResult.becameMastered : globalResult.becameMastered,
         boxLevel: taskResult ? taskResult.boxLevel : globalResult.boxLevel,
         pointsAwarded,
+        srs: globalResult.srs,
         ...(correct || reveal ? { word: fullWord(question) } : {}),
         ...(reveal ? { revealed: true } : {}),
         taskProgress: task ? drill.taskProgress(task, user.id) : null
@@ -639,6 +764,157 @@ function createSpellTool({ rootDir, toolDir, db, saveData: storeSave, dataExists
       const taskId = pathname.split('/')[3];
       const result = startTask({ user, taskId });
       jsonResponse(res, result.status, result.body);
+      return;
+    }
+
+    if (pathname === '/api/path' && method === 'GET') {
+      const chapters = buildSpellChapters();
+      const masteryMap = userMasteryMap(userId);
+      jsonResponse(res, 200, buildPathOverview({
+        chapters,
+        masteryMap,
+        attempts: spell.attempts,
+        userId,
+        toolData: spell
+      }));
+      return;
+    }
+
+    if (pathname === '/api/path/prefs' && method === 'PUT') {
+      try {
+        const body = await parseBody(req);
+        const result = updateUserPathPrefs(spell, userId, body);
+        if (result.error) return jsonResponse(res, 400, { error: result.error });
+        await saveData();
+        const daily = computeDailyStats(spell.attempts, userId, result.state);
+        jsonResponse(res, 200, { daily });
+      } catch (error) {
+        jsonResponse(res, 400, { error: '無效的請求' });
+      }
+      return;
+    }
+
+    if (pathname === '/api/path/start' && method === 'POST') {
+      try {
+        const body = await parseBody(req);
+        prunePathSessions();
+        const mode = ['smart', 'unit', 'review', 'placement'].includes(body.mode) ? body.mode : 'smart';
+        const unitId = body.unitId ? String(body.unitId) : null;
+        const chapters = buildSpellChapters();
+        const userState = getUserPathState(spell, userId);
+        const masteryMap = userMasteryMap(userId);
+        const active = activeQuestions();
+        const questionById = new Map(active.map(question => [String(question.question_id), question]));
+
+        const picked = selectPathQuestions({
+          mode,
+          unitId,
+          count: body.count,
+          chapters,
+          questionById,
+          masteryMap,
+          userState,
+          shuffleFn: shuffle
+        });
+        if (picked.error) {
+          return jsonResponse(res, picked.status || 400, { error: picked.error });
+        }
+
+        const resolvedUnitId = picked.unit ? picked.unit.id : unitId;
+        const unitTitle = picked.unit ? picked.unit.title : '';
+        pathSessionSeq += 1;
+        const sessionId = 'SP_PATH_' + Date.now() + '_' + pathSessionSeq;
+        const expectedIds = new Set(picked.selected.map(item => String(item.question.question_id)));
+        pathSessions.set(sessionId, {
+          id: sessionId,
+          userId,
+          mode,
+          unitId: resolvedUnitId,
+          unitTitle,
+          expectedIds,
+          answeredIds: new Set(),
+          correctCount: 0,
+          wrongCount: 0,
+          masteredCount: 0,
+          pointsAwarded: 0,
+          createdAt: Date.now()
+        });
+
+        jsonResponse(res, 200, {
+          sessionId,
+          mode,
+          unitId: resolvedUnitId,
+          unitTitle,
+          total: picked.selected.length,
+          reviewCount: picked.reviewCount,
+          newCount: picked.newCount,
+          notice: picked.notice,
+          words: picked.selected.map(item => ({
+            ...scrambledWord(item.question),
+            srsTag: item.srsTag
+          }))
+        });
+      } catch (error) {
+        jsonResponse(res, 400, { error: '無效的請求' });
+      }
+      return;
+    }
+
+    if (pathname === '/api/path/complete' && method === 'POST') {
+      try {
+        const body = await parseBody(req);
+        prunePathSessions();
+        const sessionId = String(body.sessionId || '');
+        const session = pathSessions.get(sessionId);
+        if (!session || String(session.userId) !== String(userId)) {
+          return jsonResponse(res, 404, { error: '找不到這個進階練習紀錄，請重新開始' });
+        }
+        pathSessions.delete(sessionId);
+
+        const answered = session.correctCount + session.wrongCount;
+        const accuracy = answered > 0 ? Math.round((session.correctCount / answered) * 1000) / 10 : 0;
+        const state = getUserPathState(spell, userId);
+        state.completedSessions = (Number(state.completedSessions) || 0) + 1;
+
+        let placementPassed;
+        let unlockedUnit = null;
+        if (session.mode === 'placement' && session.unitId) {
+          placementPassed = answered > 0 && accuracy >= 80;
+          if (placementPassed) {
+            const list = Array.isArray(state.unlockedUnits) ? state.unlockedUnits : [];
+            if (!list.map(String).includes(String(session.unitId))) {
+              list.push(session.unitId);
+            }
+            state.unlockedUnits = list;
+            unlockedUnit = { id: session.unitId, title: session.unitTitle };
+          }
+        }
+
+        await saveData();
+        const activeIds = new Set(activeQuestions().map(question => String(question.question_id)));
+        const latestMastery = userMasteryMap(userId);
+        const daily = computeDailyStats(spell.attempts, userId, state);
+        const forecast = computeForecast(Array.from(latestMastery.values()), activeIds);
+
+        jsonResponse(res, 200, {
+          mode: session.mode,
+          unitId: session.unitId,
+          unitTitle: session.unitTitle,
+          total: session.expectedIds.size,
+          answered,
+          correct: session.correctCount,
+          wrong: session.wrongCount,
+          accuracy,
+          newlyMastered: session.masteredCount,
+          pointsAwarded: session.pointsAwarded,
+          placementPassed,
+          unlockedUnit,
+          daily,
+          forecast
+        });
+      } catch (error) {
+        jsonResponse(res, 400, { error: '無效的請求' });
+      }
       return;
     }
 

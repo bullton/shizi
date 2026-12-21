@@ -725,7 +725,7 @@ function createIdiomTool({ rootDir, toolDir, db, saveData: storeSave, dataExists
 
     if (pathname.startsWith('/api/rounds/') && pathname.endsWith('/next') && method === 'POST') {
       const roundId = pathname.split('/')[3];
-      const result = drill.nextRound({ userId, roundId });
+      const result = await drill.nextRound({ userId, roundId });
       jsonResponse(res, result.status, result.body);
       return;
     }

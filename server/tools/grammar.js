@@ -3,6 +3,20 @@ const { generateId } = require('../core/ids');
 const { NODES, QUESTIONS } = require('./grammar-seed');
 const { createDrill, hkDate, shuffle } = require('../core/drill');
 const { parseCsv, parseImportText, csvCell } = require('../core/csv');
+const {
+  getUserPathState,
+  updateUserPathPrefs,
+  computeDailyStats,
+  computeForecast,
+  buildPathOverview,
+  selectPathQuestions
+} = require('../core/path');
+
+const GRAMMAR_CATEGORY_META = [
+  { id: 'L1', match: 'L1 詞法基礎', title: 'L1 詞法基礎', subtitle: '掌握名詞、冠詞、代詞、介詞與形容詞核心規則' },
+  { id: 'L2', match: 'L2 核心時態', title: 'L2 核心時態', subtitle: '熟練五大常用時態與時間標誌詞' },
+  { id: 'L3', match: 'L3 句法與結構', title: 'L3 句法與結構', subtitle: '突破 There be、疑問句、情態動詞與固定搭配' }
+];
 
 function createGrammarTool({ rootDir, toolDir, db, saveData: storeSave, dataExists, auth, points = null }) {
   const saveData = () => storeSave();
@@ -58,6 +72,67 @@ function createGrammarTool({ rootDir, toolDir, db, saveData: storeSave, dataExis
   });
 
   const grammar = drill.data;
+
+  function buildGrammarChapters() {
+    const sortedNodes = grammar.nodes.slice().sort((a, b) => (a.order || 0) - (b.order || 0));
+    const qIdsByNode = new Map();
+    grammar.questions.forEach(question => {
+      if (question.status === false) return;
+      const list = qIdsByNode.get(question.node_id) || [];
+      list.push(question.question_id);
+      qIdsByNode.set(question.node_id, list);
+    });
+
+    const grouped = new Map();
+    sortedNodes.forEach(node => {
+      const cat = node.category || '其他';
+      const list = grouped.get(cat) || [];
+      list.push({
+        id: node.node_id,
+        title: node.title,
+        subtitle: node.rule_tip || '',
+        rule_tip: node.rule_tip || '',
+        ruleTip: node.rule_tip || '',
+        category: cat,
+        questionIds: qIdsByNode.get(node.node_id) || []
+      });
+      grouped.set(cat, list);
+    });
+
+    const chapters = [];
+    const used = new Set();
+    GRAMMAR_CATEGORY_META.forEach(meta => {
+      if (!grouped.has(meta.match)) return;
+      used.add(meta.match);
+      chapters.push({
+        id: meta.id,
+        title: meta.title,
+        subtitle: meta.subtitle,
+        units: grouped.get(meta.match)
+      });
+    });
+    grouped.forEach((units, cat) => {
+      if (used.has(cat)) return;
+      chapters.push({
+        id: 'CAT_' + chapters.length,
+        title: cat,
+        subtitle: '',
+        units
+      });
+    });
+    return chapters;
+  }
+
+  function userMasteryMap(userId) {
+    const map = new Map();
+    const userKey = String(userId);
+    grammar.mastery.forEach(record => {
+      if (String(record.userId) === userKey) {
+        map.set(String(record.question_id), record);
+      }
+    });
+    return map;
+  }
 
   function normalizeQuestion(raw, existingQuestions) {
     const nodes = drill.nodeMap();
@@ -500,9 +575,125 @@ function createGrammarTool({ rootDir, toolDir, db, saveData: storeSave, dataExis
       return;
     }
 
+    if (pathname === '/api/path' && method === 'GET') {
+      const chapters = buildGrammarChapters();
+      const masteryMap = userMasteryMap(userId);
+      jsonResponse(res, 200, buildPathOverview({
+        chapters,
+        masteryMap,
+        attempts: grammar.attempts,
+        userId,
+        toolData: grammar
+      }));
+      return;
+    }
+
+    if (pathname === '/api/path/prefs' && method === 'PUT') {
+      try {
+        const body = await parseBody(req);
+        const result = updateUserPathPrefs(grammar, userId, body);
+        if (result.error) return jsonResponse(res, 400, { error: result.error });
+        await saveData();
+        const daily = computeDailyStats(grammar.attempts, userId, result.state);
+        jsonResponse(res, 200, { daily });
+      } catch (error) {
+        jsonResponse(res, 400, { error: '無效的請求' });
+      }
+      return;
+    }
+
+    if (pathname === '/api/path/start' && method === 'POST') {
+      try {
+        const body = await parseBody(req);
+        const mode = ['smart', 'unit', 'review', 'placement'].includes(body.mode) ? body.mode : 'smart';
+        const unitId = body.unitId ? String(body.unitId) : null;
+        const chapters = buildGrammarChapters();
+        const userState = getUserPathState(grammar, userId);
+        const masteryMap = userMasteryMap(userId);
+        const activeQuestions = grammar.questions.filter(question => question.status !== false);
+        const questionById = new Map(activeQuestions.map(question => [String(question.question_id), question]));
+
+        const picked = selectPathQuestions({
+          mode,
+          unitId,
+          count: body.count,
+          chapters,
+          questionById,
+          masteryMap,
+          userState,
+          shuffleFn: shuffle
+        });
+        if (picked.error) {
+          return jsonResponse(res, picked.status || 400, { error: picked.error });
+        }
+
+        const unitTitle = picked.unit ? picked.unit.title : '';
+        const resolvedUnitId = picked.unit ? picked.unit.id : unitId;
+
+        const roundRes = drill.startPathRound({
+          userId,
+          mode,
+          unitId: resolvedUnitId,
+          unitTitle,
+          selectedEntries: picked.selected,
+          passStreak: 3,
+          onComplete: async summary => {
+            const state = getUserPathState(grammar, userId);
+            state.completedSessions = (Number(state.completedSessions) || 0) + 1;
+            let placementPassed = false;
+            let unlockedUnit = null;
+            if (mode === 'placement' && resolvedUnitId) {
+              placementPassed = summary.answered > 0 && summary.accuracy >= 80;
+              if (placementPassed) {
+                const list = Array.isArray(state.unlockedUnits) ? state.unlockedUnits : [];
+                if (!list.map(String).includes(String(resolvedUnitId))) {
+                  list.push(resolvedUnitId);
+                }
+                state.unlockedUnits = list;
+                unlockedUnit = { id: resolvedUnitId, title: unitTitle };
+              }
+            }
+            await saveData();
+            const activeIds = new Set(
+              grammar.questions
+                .filter(question => question.status !== false)
+                .map(question => String(question.question_id))
+            );
+            const latestMastery = userMasteryMap(userId);
+            const daily = computeDailyStats(grammar.attempts, userId, state);
+            const forecast = computeForecast(Array.from(latestMastery.values()), activeIds);
+            return {
+              mode,
+              unitId: resolvedUnitId,
+              unitTitle,
+              placementPassed: mode === 'placement' ? placementPassed : undefined,
+              unlockedUnit,
+              daily,
+              forecast
+            };
+          }
+        });
+        if (roundRes.status !== 200) {
+          return jsonResponse(res, roundRes.status, roundRes.body);
+        }
+        jsonResponse(res, 200, {
+          ...roundRes.body,
+          mode,
+          unitId: resolvedUnitId,
+          unitTitle,
+          reviewCount: picked.reviewCount,
+          newCount: picked.newCount,
+          notice: picked.notice
+        });
+      } catch (error) {
+        jsonResponse(res, 400, { error: '無效的請求' });
+      }
+      return;
+    }
+
     if (pathname.startsWith('/api/rounds/') && pathname.endsWith('/next') && method === 'POST') {
       const roundId = pathname.split('/')[3];
-      const result = drill.nextRound({ userId, roundId });
+      const result = await drill.nextRound({ userId, roundId });
       jsonResponse(res, result.status, result.body);
       return;
     }

@@ -5,6 +5,14 @@
     user: null,
     overview: null,
     ranking: null,
+    path: null,
+    pathLoading: false,
+    pathError: '',
+    hallTab: 'path',
+    expandedUnitId: null,
+    startingPath: false,
+    savingPrefs: false,
+    lastPathParams: null,
     mode: 'child',
     childView: 'hall',
     parentTab: 'tasks',
@@ -48,7 +56,15 @@
     summaryView: $('#summary-view'),
     helloName: $('#hello-name'),
     heroRank: $('#hero-rank'),
+    hallTabPath: $('#hall-tab-path'),
+    hallTabTasks: $('#hall-tab-tasks'),
+    tasksTabBadge: $('#tasks-tab-badge'),
+    hallPathPanel: $('#hall-path-panel'),
+    hallTasksPanel: $('#hall-tasks-panel'),
+    pathDashboard: $('#path-dashboard'),
+    pathMap: $('#path-map'),
     taskGrid: $('#task-grid'),
+    quitRound: $('#quit-round'),
     userChip: $('#user-chip'),
     modeSwitch: $('#mode-switch'),
     hallParentBtn: $('#hall-parent-btn'),
@@ -63,6 +79,7 @@
     roundProgressBar: $('#round-progress-bar'),
     comboPill: $('#combo-pill'),
     questionNode: $('#question-node'),
+    questionSrsTag: $('#question-srs-tag'),
     questionStem: $('#question-stem'),
     retryNote: $('#retry-note'),
     options: $('#options'),
@@ -72,11 +89,15 @@
     feedbackAnswer: $('#feedback-answer'),
     feedbackTip: $('#feedback-tip'),
     feedbackExplain: $('#feedback-explain'),
+    feedbackSrs: $('#feedback-srs'),
     feedbackContinue: $('#feedback-continue'),
     summaryTitle: $('#summary-title'),
+    summaryBanner: $('#summary-banner'),
     summaryStats: $('#summary-stats'),
     summaryProgress: $('#summary-progress'),
     summaryWrong: $('#summary-wrong'),
+    summaryAgain: $('#summary-again'),
+    summaryBack: $('#summary-back'),
     toast: $('#toast')
   };
 
@@ -218,12 +239,45 @@
   }
 
   async function loadData() {
-    const jobs = [api('/overview'), request('/api/platform/ranking')];
+    const jobs = [
+      api('/overview'),
+      request('/api/platform/ranking'),
+      api('/path').catch(error => {
+        if (error && error.status === 401) throw error;
+        return { __error: error };
+      })
+    ];
     if (isAdmin()) jobs.push(api('/admin/tasks'));
-    const [overview, ranking, adminTasks] = await Promise.all(jobs);
+    const [overview, ranking, pathData, adminTasks] = await Promise.all(jobs);
     state.overview = overview;
     state.ranking = Array.isArray(ranking) ? ranking : [];
+    if (pathData && pathData.__error) {
+      state.pathError = (pathData.__error && pathData.__error.message) || '進階花徑暫時載入失敗';
+      if (!state.path) state.path = null;
+    } else {
+      state.path = pathData || null;
+      state.pathError = '';
+    }
     state.adminTasks = Array.isArray(adminTasks) ? adminTasks : [];
+  }
+
+  async function reloadPath() {
+    if (state.pathLoading) return;
+    state.pathLoading = true;
+    state.pathError = '';
+    renderHall();
+    try {
+      const data = await api('/path');
+      state.path = data || null;
+      state.pathError = '';
+    } catch (error) {
+      if (error.status === 401) return;
+      state.pathError = error.message || '進階花徑載入失敗';
+      toast(state.pathError);
+    } finally {
+      state.pathLoading = false;
+      renderHall();
+    }
   }
 
   async function loadUsers() {
@@ -364,6 +418,320 @@
       '</article>';
   }
 
+  function srsTagMeta(tag) {
+    if (!tag) return null;
+    if (tag === 'wrong_review' || tag === 'cross_review') {
+      return { label: '🔁 錯題重練', cls: 'is-wrong' };
+    }
+    if (tag === 'due_review') {
+      return { label: '📅 到期複習', cls: 'is-due' };
+    }
+    if (tag === 'new') {
+      return { label: '✨ 新題探索', cls: 'is-new' };
+    }
+    if (tag === 'placement') {
+      return { label: '🚀 跳級測試', cls: 'is-placement' };
+    }
+    return null;
+  }
+
+  function findPathUnit(unitId) {
+    const chapters = (state.path && Array.isArray(state.path.chapters)) ? state.path.chapters : [];
+    for (let i = 0; i < chapters.length; i += 1) {
+      const units = Array.isArray(chapters[i].units) ? chapters[i].units : [];
+      for (let j = 0; j < units.length; j += 1) {
+        if (String(units[j].id) === String(unitId)) return units[j];
+      }
+    }
+    return null;
+  }
+
+  function starsHTML(count) {
+    const filled = Math.max(0, Math.min(3, Number(count) || 0));
+    let out = '<span class="path-stars" aria-label="星級 ' + filled + ' / 3">';
+    for (let i = 0; i < 3; i += 1) {
+      out += i < filled ? '<span class="star-on">★</span>' : '<span class="star-off">★</span>';
+    }
+    out += '</span>';
+    return out;
+  }
+
+  function syncHallTabs() {
+    const isPath = state.hallTab !== 'tasks';
+    if (els.hallTabPath) {
+      els.hallTabPath.classList.toggle('is-active', isPath);
+      els.hallTabPath.setAttribute('aria-selected', isPath ? 'true' : 'false');
+    }
+    if (els.hallTabTasks) {
+      els.hallTabTasks.classList.toggle('is-active', !isPath);
+      els.hallTabTasks.setAttribute('aria-selected', !isPath ? 'true' : 'false');
+    }
+    if (els.hallPathPanel) els.hallPathPanel.hidden = !isPath;
+    if (els.hallTasksPanel) els.hallTasksPanel.hidden = isPath;
+    if (els.tasksTabBadge) {
+      const tasks = (state.overview && Array.isArray(state.overview.tasks)) ? state.overview.tasks : [];
+      const pending = tasks.filter(task => !(task.total > 0 && task.mastered >= task.total)).length;
+      if (pending > 0) {
+        els.tasksTabBadge.textContent = String(pending);
+        els.tasksTabBadge.hidden = false;
+      } else {
+        els.tasksTabBadge.hidden = true;
+      }
+    }
+  }
+
+  function renderPathDashboard(path) {
+    if (!els.pathDashboard) return;
+    const daily = path.daily || {};
+    const forecast = path.forecast || {};
+    const todayPracticed = Number(daily.todayPracticed) || 0;
+    const dailyGoal = Number(daily.dailyGoal) || 15;
+    const preferredCount = Number(daily.preferredCount) || 10;
+    const goalPct = Math.max(0, Math.min(100, Number(daily.goalPct) || (dailyGoal ? Math.round((todayPracticed / dailyGoal) * 100) : 0)));
+    const goalMet = !!daily.goalMet || todayPracticed >= dailyGoal;
+    const streakDays = Number(daily.streakDays) || 0;
+    const practicedToday = !!daily.practicedToday;
+    const dueToday = Number(forecast.dueToday) || 0;
+    const wrongDueToday = Number(forecast.wrongDueToday) || 0;
+    const dueTomorrow = Number(forecast.dueTomorrow) || 0;
+    const dueNext7Days = Number(forecast.dueNext7Days) || 0;
+
+    const goalOptions = [10, 15, 20, 30].map(goal =>
+      '<button type="button" class="pref-pill' + (dailyGoal === goal ? ' is-active' : '') + '" data-pref-goal="' + goal + '"' + (state.savingPrefs ? ' disabled' : '') + ' aria-pressed="' + (dailyGoal === goal ? 'true' : 'false') + '">' + goal + ' 題</button>'
+    ).join('');
+
+    const countOptions = [
+      { value: 5, label: '⚡ 快速 5 題' },
+      { value: 10, label: '🌱 標準 10 題' },
+      { value: 15, label: '🚀 衝刺 15 題' }
+    ].map(item =>
+      '<button type="button" class="count-pill' + (preferredCount === item.value ? ' is-active' : '') + '" data-pref-count="' + item.value + '"' + (state.savingPrefs ? ' disabled' : '') + ' aria-pressed="' + (preferredCount === item.value ? 'true' : 'false') + '">' + item.label + '</button>'
+    ).join('');
+
+    const streakHTML = streakDays > 0
+      ? '<span class="streak-pill' + (!practicedToday ? ' is-remind' : '') + '">🔥 連續 ' + streakDays + ' 天' + (!practicedToday ? ' · 練 1 局延續連勝' : '') + '</span>'
+      : '<span class="streak-pill">🌱 今天開啟第 1 天連勝</span>';
+
+    const wrongPart = wrongDueToday > 0
+      ? '（含錯題 <strong class="forecast-wrong">' + wrongDueToday + '</strong>）'
+      : '';
+
+    els.pathDashboard.innerHTML =
+      '<div class="path-dashboard">' +
+        '<div class="path-dash-top">' +
+          '<div class="path-goal-card">' +
+            '<div class="path-goal-head">' +
+              '<p class="path-goal-title">今日已練 <strong>' + todayPracticed + '</strong> / ' + dailyGoal + ' 題</p>' +
+              (goalMet ? '<span class="goal-met-pill">🎉 今日達標！</span>' : '') +
+              streakHTML +
+            '</div>' +
+            '<div class="path-goal-track' + (goalMet ? ' is-met' : '') + '" role="progressbar" aria-valuenow="' + goalPct + '" aria-valuemin="0" aria-valuemax="100" aria-label="今日練習進度">' +
+              '<span style="width:' + goalPct + '%"></span>' +
+            '</div>' +
+            '<div class="pref-row">' +
+              '<span class="pref-label">每日目標：</span>' +
+              '<div class="pref-pills" role="group" aria-label="每日目標題數">' + goalOptions + '</div>' +
+            '</div>' +
+            '<div class="path-summary-mini">' +
+              '<span>🔓 已解鎖 ' + Number(path.unlockedCount || 0) + ' / ' + Number(path.totalUnits || 0) + ' 關</span>' +
+              '<span>👑 皇冠 ' + Number(path.crownedCount || 0) + ' 關</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="path-dash-actions">' +
+            '<div class="count-picker" role="group" aria-label="每輪題量">' + countOptions + '</div>' +
+            '<div class="path-cta-group">' +
+              '<button type="button" class="btn btn-primary" data-path-start="smart"' + (state.startingPath ? ' disabled' : '') + '>🎯 繼續智能進階</button>' +
+              '<button type="button" class="btn btn-review" data-path-start="review"' + (state.startingPath ? ' disabled' : '') + '>🔁 錯題與到期複習' + (dueToday > 0 ? ' <span class="action-badge">' + dueToday + '</span>' : '') + '</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="path-forecast" aria-live="polite">' +
+          '<span>📅 今日待複習 <strong>' + dueToday + '</strong> 題' + wrongPart + '</span>' +
+          '<span class="path-forecast-dot" aria-hidden="true">·</span>' +
+          '<span>明日預計 <strong>' + dueTomorrow + '</strong> 題</span>' +
+          '<span class="path-forecast-dot" aria-hidden="true">·</span>' +
+          '<span>未來 7 日 <strong>' + dueNext7Days + '</strong> 題</span>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function unitPopoverHTML(unit, preferredCount) {
+    const dueCount = Number(unit.dueCount) || 0;
+    const wrongDueCount = Number(unit.wrongDueCount) || 0;
+    const tip = unit.ruleTip ? '<p class="path-popover-tip"><strong>語法要點：</strong>' + esc(unit.ruleTip) + '</p>' : '';
+    const sub = unit.subtitle ? '<p class="path-popover-sub">' + esc(unit.subtitle) + '</p>' : '';
+
+    if (unit.unlocked) {
+      return '<div class="path-popover" role="region" aria-label="' + esc(unit.title) + ' 關卡詳情">' +
+        '<div class="path-popover-head">' +
+          '<h4>' + esc(unit.title) + '</h4>' +
+          '<button type="button" class="path-popover-close" data-unit-close aria-label="關閉">×</button>' +
+        '</div>' +
+        sub + tip +
+        '<div class="path-popover-stats">' +
+          '<span>已練 ' + Number(unit.attempted || 0) + ' / ' + Number(unit.total || 0) + ' 題</span>' +
+          '<span>已掌握 ' + Number(unit.mastered || 0) + ' / ' + Number(unit.total || 0) + ' 題</span>' +
+          (dueCount > 0 ? '<span style="color:var(--coral)">待複習 ' + dueCount + ' 題' + (wrongDueCount > 0 ? '（含錯題 ' + wrongDueCount + '）' : '') + '</span>' : '') +
+        '</div>' +
+        '<button type="button" class="btn btn-primary" data-path-unit-start="' + esc(unit.id) + '"' + (state.startingPath ? ' disabled' : '') + '>開始本關（' + preferredCount + ' 題）</button>' +
+      '</div>';
+    }
+
+    return '<div class="path-popover is-locked" role="region" aria-label="' + esc(unit.title) + ' 關卡未解鎖">' +
+      '<div class="path-popover-head">' +
+        '<h4>🔒 ' + esc(unit.title) + '</h4>' +
+        '<button type="button" class="path-popover-close" data-unit-close aria-label="關閉">×</button>' +
+      '</div>' +
+      sub + tip +
+      '<div class="path-popover-stats">' +
+        '<span>完成上一關自動解鎖</span>' +
+        '<span>共 ' + Number(unit.total || 0) + ' 題</span>' +
+      '</div>' +
+      '<button type="button" class="btn btn-review" data-path-placement="' + esc(unit.id) + '"' + (state.startingPath ? ' disabled' : '') + '>🚀 參加跳級測試（5 題 ≥ 80% 立即解鎖）</button>' +
+    '</div>';
+  }
+
+  function renderPathMap(path) {
+    if (!els.pathMap) return;
+    const chapters = Array.isArray(path.chapters) ? path.chapters : [];
+    if (!chapters.length) {
+      els.pathMap.innerHTML = '<div class="path-state-box"><h3>進階花徑準備中</h3><p>目前還沒有可挑戰的關卡，可以先到「家長任務」練習。</p></div>';
+      return;
+    }
+    const preferredCount = Number((path.daily && path.daily.preferredCount) || 10);
+    const circumference = 2 * Math.PI * 38;
+    let globalIndex = 0;
+
+    els.pathMap.innerHTML = '<div class="path-map">' + chapters.map(chapter => {
+      const units = Array.isArray(chapter.units) ? chapter.units : [];
+      const chTotal = Number(chapter.total) || 0;
+      const chMastered = Number(chapter.mastered) || 0;
+      const chPct = chTotal ? Math.max(0, Math.min(100, Math.round((chMastered / chTotal) * 100))) : 0;
+
+      const stepsHTML = units.map(unit => {
+        globalIndex += 1;
+        const pos = (globalIndex - 1) % 4;
+        const status = unit.status || (unit.unlocked ? 'active' : 'locked');
+        const isCurrent = String(unit.id) === String(path.currentUnitId || '');
+        const masteryPct = Math.max(0, Math.min(100, Number(unit.masteryPct) || 0));
+        const ringPct = status === 'locked' ? 0 : masteryPct;
+        const dashOffset = circumference * (1 - ringPct / 100);
+        const dueCount = Number(unit.dueCount) || 0;
+        const expanded = String(state.expandedUnitId || '') === String(unit.id);
+        const centerIcon = status === 'crowned' ? '👑' : (status === 'locked' ? '🔒' : String(globalIndex));
+
+        return '<div class="path-step pos-' + pos + '">' +
+          '<div class="path-node-wrap is-' + esc(status) + '">' +
+            (isCurrent ? '<span class="path-start-flag" aria-hidden="true">開始</span>' : '') +
+            '<button type="button" class="path-node is-' + esc(status) + (isCurrent ? ' is-current' : '') + '" data-unit-toggle="' + esc(unit.id) + '" aria-expanded="' + (expanded ? 'true' : 'false') + '" aria-label="' + esc(unit.title) + '，掌握 ' + Number(unit.mastered || 0) + ' / ' + Number(unit.total || 0) + ' 題' + (status === 'locked' ? '，未解鎖' : '') + '">' +
+              '<svg class="path-ring" viewBox="0 0 86 86" aria-hidden="true">' +
+                '<circle class="path-ring-bg" cx="43" cy="43" r="38"></circle>' +
+                '<circle class="path-ring-fill" cx="43" cy="43" r="38" stroke-dasharray="' + circumference.toFixed(2) + '" stroke-dashoffset="' + dashOffset.toFixed(2) + '"></circle>' +
+              '</svg>' +
+              '<span class="path-node-core" aria-hidden="true">' + centerIcon + '</span>' +
+              (dueCount > 0 && unit.unlocked ? '<span class="node-due-dot" title="待複習 ' + dueCount + ' 題">' + dueCount + '</span>' : '') +
+            '</button>' +
+            '<div class="path-node-label">' +
+              '<span class="path-node-title">' + esc(unit.title) + '</span>' +
+              '<div class="path-node-meta">' +
+                '<span>' + Number(unit.mastered || 0) + '/' + Number(unit.total || 0) + ' 題</span>' +
+                (unit.unlocked ? starsHTML(unit.stars) : '') +
+                (dueCount > 0 && unit.unlocked ? '<span class="due-mini-pill">待複習 ' + dueCount + '</span>' : '') +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+          (expanded ? unitPopoverHTML(unit, preferredCount) : '') +
+        '</div>';
+      }).join('');
+
+      return '<section class="path-chapter">' +
+        '<header class="chapter-banner">' +
+          '<div class="chapter-banner-copy">' +
+            '<h3>' + esc(chapter.title) + '</h3>' +
+            (chapter.subtitle ? '<p>' + esc(chapter.subtitle) + '</p>' : '') +
+          '</div>' +
+          '<div class="chapter-progress">' +
+            '<span>已掌握 ' + chMastered + ' / ' + chTotal + ' 題</span>' +
+            '<div class="chapter-progress-bar" aria-hidden="true"><i style="width:' + chPct + '%"></i></div>' +
+          '</div>' +
+        '</header>' +
+        '<div class="path-track">' + stepsHTML + '</div>' +
+      '</section>';
+    }).join('') + '</div>';
+  }
+
+  function renderPath() {
+    if (!els.pathDashboard || !els.pathMap) return;
+    if (state.pathLoading && !state.path) {
+      els.pathDashboard.innerHTML = '';
+      els.pathMap.innerHTML = '<div class="path-state-box"><h3>正在載入進階花徑…</h3><p>請稍候片刻。</p></div>';
+      return;
+    }
+    if (!state.path) {
+      els.pathDashboard.innerHTML = '';
+      els.pathMap.innerHTML = '<div class="path-state-box"><h3>暫時無法載入進階花徑</h3><p>' + esc(state.pathError || '請稍後再試，或先到「家長任務」練習。') + '</p><button type="button" class="btn btn-soft" data-retry-path>重新載入</button></div>';
+      return;
+    }
+    renderPathDashboard(state.path);
+    renderPathMap(state.path);
+  }
+
+  async function savePathPrefs(patch) {
+    if (state.savingPrefs || !state.path) return;
+    state.savingPrefs = true;
+    renderPathDashboard(state.path);
+    try {
+      const res = await api('/path/prefs', {
+        method: 'PUT',
+        body: patch
+      });
+      const nextDaily = (res && res.daily) ? res.daily : res;
+      if (state.path && nextDaily) {
+        state.path.daily = Object.assign({}, state.path.daily || {}, nextDaily);
+      }
+    } catch (error) {
+      toast(error.message || '儲存偏好失敗');
+    } finally {
+      state.savingPrefs = false;
+      if (state.path) renderPath();
+    }
+  }
+
+  async function startPath(mode, unitId, countOverride) {
+    if (state.startingPath) return;
+    state.startingPath = true;
+    const preferredCount = Number((state.path && state.path.daily && state.path.daily.preferredCount) || 10);
+    const count = mode === 'placement' ? 5 : (Number(countOverride) || preferredCount);
+    const body = { mode, count };
+    if (unitId) body.unitId = unitId;
+    if (state.path) renderPath();
+    try {
+      const round = await api('/path/start', { method: 'POST', body });
+      if (!round || !round.question) {
+        toast((round && round.notice) || '目前沒有可練習的題目');
+        return;
+      }
+      if (round.notice) toast(round.notice);
+      round._isPath = true;
+      round._pathMode = round.pathMode || round.mode || mode;
+      round._pathUnitId = round.unitId || unitId || null;
+      state.lastPathParams = { mode: round._pathMode, unitId: round._pathUnitId, count };
+      state.expandedUnitId = null;
+      state.round = round;
+      state.questionShownAt = performance.now();
+      state.answer = null;
+      state.feedback = null;
+      state.childView = 'round';
+      setMode('child');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (error) {
+      toast(error.message || '無法開始練習');
+    } finally {
+      state.startingPath = false;
+      if (state.childView === 'hall' && state.path) renderPath();
+    }
+  }
+
   function renderHall() {
     if (!state.overview) return;
     const name = state.user.nickname || state.user.username;
@@ -380,11 +748,14 @@
       els.heroRank.hidden = true;
     }
 
+    syncHallTabs();
+    renderPath();
+
     const tasks = state.overview.tasks || [];
     if (!tasks.length) {
       els.taskGrid.innerHTML = isAdmin()
         ? '<div class="empty-state"><h3>還沒有任務花圃</h3><p>先到「管理設定」選幾個語法點，建立第一個任務。</p><button type="button" class="btn btn-primary" data-mode="parent">建立任務</button></div>'
-        : '<div class="empty-state"><h3>還沒有任務花圃</h3><p>等管理員布置任務後，就可以在這裡開始練習。</p></div>';
+        : '<div class="empty-state"><h3>還沒有任務花圃</h3><p>等管理員布置任務後，就可以在這裡開始練習；也可以先回「進階花徑」自由闖關。</p></div>';
       return;
     }
     els.taskGrid.innerHTML = tasks.map(taskCardHTML).join('');
@@ -411,7 +782,22 @@
     } else {
       els.comboPill.hidden = true;
     }
-    els.questionNode.textContent = question.node_title;
+    const isPathRound = !!(round._isPath || round.pathMode || round.mode);
+    if (els.quitRound) {
+      els.quitRound.textContent = isPathRound ? '← 返回進階花徑' : '← 返回任務';
+    }
+    els.questionNode.textContent = question.node_title || round.unitTitle || '';
+    if (els.questionSrsTag) {
+      const srsTag = question.srsTag || round.srsTag || (round._pathMode === 'placement' ? 'placement' : '');
+      const meta = srsTagMeta(srsTag);
+      if (meta) {
+        els.questionSrsTag.textContent = meta.label;
+        els.questionSrsTag.className = 'srs-badge ' + meta.cls;
+        els.questionSrsTag.hidden = false;
+      } else {
+        els.questionSrsTag.hidden = true;
+      }
+    }
     els.questionStem.innerHTML = formatStem(question.stem, question.highlight_word, !!round.retry);
     els.retryNote.hidden = !round.retry;
 
@@ -446,10 +832,20 @@
       const highlight = feedback.highlightWord ? '題眼：' + feedback.highlightWord + '。' : '';
       els.feedbackExplain.textContent = highlight + (feedback.explanation || '');
       els.feedbackExplain.hidden = !els.feedbackExplain.textContent;
+      if (els.feedbackSrs) {
+        const srsLabel = feedback.nextReviewLabel ? String(feedback.nextReviewLabel) : '';
+        if (srsLabel) {
+          els.feedbackSrs.textContent = '📅 下次複習：' + srsLabel;
+          els.feedbackSrs.hidden = false;
+        } else {
+          els.feedbackSrs.hidden = true;
+        }
+      }
       els.feedbackContinue.hidden = false;
       els.feedbackContinue.textContent = '下一題';
     } else {
       els.feedback.hidden = true;
+      if (els.feedbackSrs) els.feedbackSrs.hidden = true;
     }
   }
 
@@ -498,12 +894,28 @@
       state.answer = null;
       state.feedback = null;
       if (next.done) {
+        const wasPath = !!(state.round && (state.round._isPath || state.round.pathMode || state.round.mode));
+        const pathMode = (state.round && (state.round._pathMode || state.round.pathMode || state.round.mode)) || (state.lastPathParams && state.lastPathParams.mode) || null;
         state.childView = 'summary';
-        state.summary = next.summary;
+        state.summary = Object.assign({}, next.summary || {}, {
+          _isPath: wasPath,
+          _pathMode: pathMode
+        });
+        const pr = state.summary.pathResult;
+        if (pr && state.path) {
+          if (pr.daily) state.path.daily = Object.assign({}, state.path.daily || {}, pr.daily);
+          if (pr.forecast) state.path.forecast = Object.assign({}, state.path.forecast || {}, pr.forecast);
+        }
         renderChild();
         window.scrollTo({ top: 0, behavior: 'smooth' });
         refreshData().catch(error => toast(error.message));
       } else {
+        const prevIsPath = !!(state.round && (state.round._isPath || state.round.pathMode || state.round.mode));
+        const prevPathMode = state.round && (state.round._pathMode || state.round.pathMode || state.round.mode);
+        const prevPathUnitId = state.round && (state.round._pathUnitId || state.round.unitId);
+        next._isPath = prevIsPath;
+        next._pathMode = next.pathMode || next.mode || prevPathMode;
+        next._pathUnitId = next.unitId || prevPathUnitId;
         state.round = next;
         state.questionShownAt = performance.now();
         renderRound();
@@ -519,7 +931,36 @@
   function renderSummary() {
     const summary = state.summary;
     if (!summary) return;
-    els.summaryTitle.textContent = summary.accuracy >= 90 ? '漂亮的一輪！' : summary.accuracy >= 70 ? '穩穩進步' : '再來一輪會更好';
+    const pr = summary.pathResult || null;
+    const isPath = !!(pr || summary._isPath);
+    const unlockedObj = pr && pr.unlockedUnit;
+    const unlockedTitle = unlockedObj
+      ? (typeof unlockedObj === 'string' ? unlockedObj : (unlockedObj.title || unlockedObj.unitTitle || ''))
+      : (pr && pr.unitTitle ? pr.unitTitle : '');
+    const unlockedId = (unlockedObj && typeof unlockedObj === 'object' && unlockedObj.id)
+      ? unlockedObj.id
+      : (pr && (pr.unlockedUnitId || pr.unitId)) || null;
+
+    if (els.summaryBanner) {
+      if (pr && pr.placementPassed) {
+        els.summaryBanner.className = 'summary-banner is-success';
+        els.summaryBanner.textContent = '🎉 跳級成功！已解鎖「' + (unlockedTitle || '新') + '」關卡！';
+        els.summaryBanner.hidden = false;
+      } else if (pr && (pr.mode === 'placement' || summary._pathMode === 'placement') && !pr.placementPassed) {
+        els.summaryBanner.className = 'summary-banner is-retry';
+        els.summaryBanner.textContent = '差一點點！正確率需達 80%，再試一次或先從前面關卡推進吧。';
+        els.summaryBanner.hidden = false;
+      } else {
+        els.summaryBanner.hidden = true;
+      }
+    }
+
+    if (pr && pr.placementPassed) {
+      els.summaryTitle.textContent = '恭喜跳級通過！';
+    } else {
+      els.summaryTitle.textContent = summary.accuracy >= 90 ? '漂亮的一輪！' : summary.accuracy >= 70 ? '穩穩進步' : '再來一輪會更好';
+    }
+
     const ptsAwarded = Number(summary.pointsAwarded) || 0;
     const statsCards = [
       '<div class="summary-stat"><strong>' + esc(summary.accuracy) + '%</strong><span>本輪正確率</span></div>',
@@ -538,7 +979,22 @@
     const pointsTip = (ptsAwarded === 0 && !summary.freePractice)
       ? '<p class="summary-note">跨天連續答對達標掌握後，每題可獲 +5 商城積分。</p>'
       : '';
-    if (summary.task) {
+
+    if (isPath && pr && pr.daily) {
+      const daily = pr.daily;
+      const forecast = pr.forecast || (state.path && state.path.forecast) || {};
+      const todayPracticed = Number(daily.todayPracticed) || 0;
+      const dailyGoal = Number(daily.dailyGoal) || 15;
+      const goalPct = Math.max(0, Math.min(100, Number(daily.goalPct) || (dailyGoal ? Math.round((todayPracticed / dailyGoal) * 100) : 0)));
+      const goalMet = !!daily.goalMet || todayPracticed >= dailyGoal;
+      const streakDays = Number(daily.streakDays) || 0;
+      els.summaryProgress.innerHTML =
+        '<div class="summary-daily-box">' +
+          '<p><span>今日進度' + (goalMet ? ' · 🎉 已達標' : '') + '</span><span>' + todayPracticed + ' / ' + dailyGoal + ' 題' + (streakDays > 0 ? ' · 🔥 連續 ' + streakDays + ' 天' : '') + '</span></p>' +
+          '<div class="path-goal-track' + (goalMet ? ' is-met' : '') + '"><span style="width:' + goalPct + '%"></span></div>' +
+          '<p class="summary-note">📅 今日待複習 ' + Number(forecast.dueToday || 0) + ' 題 · 明日預計 ' + Number(forecast.dueTomorrow || 0) + ' 題 · 未來 7 日 ' + Number(forecast.dueNext7Days || 0) + ' 題</p>' +
+        '</div>' + pointsTip;
+    } else if (summary.task) {
       els.summaryProgress.innerHTML = '<p><span>本輪完成</span><span>' + Number(summary.total || 0) + ' / ' + Number(summary.total || 0) + ' 題</span></p>' +
         '<p><span>任務掌握</span><span>' + summary.task.mastered + ' / ' + summary.task.total + ' 題</span></p>' +
         '<span class="progress-track"><span style="width:' + Number(summary.task.progress || 0) + '%"></span></span>' +
@@ -547,12 +1003,25 @@
     } else {
       els.summaryProgress.innerHTML = pointsTip;
     }
+
     if (summary.wrongQuestions && summary.wrongQuestions.length) {
       els.summaryWrong.innerHTML = '<h3>這一輪遇過的錯題</h3><ul>' + summary.wrongQuestions.map(item => {
         return '<li><strong>' + esc(item.stem) + '</strong>正確答案：' + esc(item.correct_option) + ' · 錯了 ' + item.count + ' 次</li>';
       }).join('') + '</ul>';
     } else {
       els.summaryWrong.innerHTML = '<h3>這一輪沒有錯題</h3><p class="muted">保持這個節奏，下一輪繼續。</p>';
+    }
+
+    if (els.summaryBack) {
+      els.summaryBack.textContent = isPath ? '返回進階花徑' : '返回任務花圃';
+    }
+    if (els.summaryAgain) {
+      if (pr && pr.placementPassed && unlockedId) {
+        els.summaryAgain.textContent = '開始本關練習';
+      } else {
+        els.summaryAgain.textContent = '再練一輪';
+      }
+      els.summaryAgain.hidden = false;
     }
   }
 
@@ -1542,6 +2011,65 @@
       return;
     }
 
+    const hallTab = event.target.closest('[data-hall-tab]');
+    if (hallTab) {
+      state.hallTab = hallTab.getAttribute('data-hall-tab');
+      state.expandedUnitId = null;
+      syncHallTabs();
+      return;
+    }
+
+    if (event.target.closest('[data-retry-path]')) {
+      reloadPath();
+      return;
+    }
+
+    const prefGoal = event.target.closest('[data-pref-goal]');
+    if (prefGoal) {
+      const goal = Number(prefGoal.getAttribute('data-pref-goal'));
+      if (goal) savePathPrefs({ dailyGoal: goal });
+      return;
+    }
+
+    const prefCount = event.target.closest('[data-pref-count]');
+    if (prefCount) {
+      const count = Number(prefCount.getAttribute('data-pref-count'));
+      if (count) savePathPrefs({ preferredCount: count });
+      return;
+    }
+
+    const pathStart = event.target.closest('[data-path-start]');
+    if (pathStart) {
+      startPath(pathStart.getAttribute('data-path-start'));
+      return;
+    }
+
+    const unitToggle = event.target.closest('[data-unit-toggle]');
+    if (unitToggle) {
+      const id = unitToggle.getAttribute('data-unit-toggle');
+      state.expandedUnitId = String(state.expandedUnitId || '') === String(id) ? null : id;
+      renderPathMap(state.path);
+      return;
+    }
+
+    if (event.target.closest('[data-unit-close]')) {
+      state.expandedUnitId = null;
+      if (state.path) renderPathMap(state.path);
+      return;
+    }
+
+    const unitStart = event.target.closest('[data-path-unit-start]');
+    if (unitStart) {
+      startPath('unit', unitStart.getAttribute('data-path-unit-start'));
+      return;
+    }
+
+    const placementBtn = event.target.closest('[data-path-placement]');
+    if (placementBtn) {
+      startPath('placement', placementBtn.getAttribute('data-path-placement'), 5);
+      return;
+    }
+
     const start = event.target.closest('[data-start-task]');
     if (start) {
       startTask(start.getAttribute('data-start-task'));
@@ -1572,7 +2100,27 @@
     }
 
     if (event.target.closest('#summary-again')) {
-      const taskId = state.summary && state.summary.task ? state.summary.task.task_id : null;
+      const summary = state.summary;
+      if (summary && (summary.pathResult || summary._isPath)) {
+        const pr = summary.pathResult;
+        if (pr && pr.placementPassed) {
+          const unlockedObj = pr.unlockedUnit;
+          const nextUnitId = (unlockedObj && typeof unlockedObj === 'object' && unlockedObj.id)
+            ? unlockedObj.id
+            : (pr.unlockedUnitId || pr.unitId || (state.lastPathParams && state.lastPathParams.unitId));
+          if (nextUnitId) {
+            startPath('unit', nextUnitId);
+            return;
+          }
+        }
+        if (state.lastPathParams) {
+          startPath(state.lastPathParams.mode, state.lastPathParams.unitId, state.lastPathParams.count);
+          return;
+        }
+        startPath('smart');
+        return;
+      }
+      const taskId = summary && summary.task ? summary.task.task_id : null;
       if (taskId) startTask(taskId);
       return;
     }
@@ -1725,6 +2273,11 @@
   });
 
   document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && state.mode === 'child' && state.childView === 'hall' && state.expandedUnitId) {
+      state.expandedUnitId = null;
+      if (state.path) renderPathMap(state.path);
+      return;
+    }
     if (state.mode !== 'child' || state.childView !== 'round' || !state.round) return;
     if (event.key >= '1' && event.key <= '4') {
       const buttons = $$('[data-option]');

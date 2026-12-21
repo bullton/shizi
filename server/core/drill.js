@@ -1,6 +1,7 @@
 const { generateId } = require('./ids');
 const { listUsers, resolveUserIds } = require('./delegation');
 const { makeQuestionLabel } = require('./points');
+const { updateSrs } = require('./path');
 
 const HK_DATE = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Hong_Kong',
@@ -310,8 +311,10 @@ function createDrill({
 
   function advanceRecord(record, correct, passStreak, practicedAt) {
     const previousBox = record.box_level || 0;
-    const previousDate = record.last_practiced_at ? hkDate(record.last_practiced_at) : null;
+    const previousLastPracticedAt = record.last_practiced_at || null;
+    const previousDate = previousLastPracticedAt ? hkDate(previousLastPracticedAt) : null;
     const attemptDate = hkDate(practicedAt);
+    const srs = updateSrs(record, correct, practicedAt, previousLastPracticedAt);
 
     record.total_attempts = (record.total_attempts || 0) + 1;
 
@@ -340,7 +343,8 @@ function createDrill({
     return {
       box_level: record.box_level,
       previousBox,
-      becameMastered: record.box_level === 3 && previousBox !== 3
+      becameMastered: record.box_level === 3 && previousBox !== 3,
+      srs
     };
   }
 
@@ -889,10 +893,15 @@ function createDrill({
   function roundPayload(round) {
     if (!round.current) return null;
     const node = nodeMap().get(round.current.question.node_id) || {};
+    const qId = round.current.question.question_id;
     return {
       roundId: round.roundId,
       taskId: round.taskId,
       taskName: round.taskName,
+      pathMode: round.pathMeta ? round.pathMeta.mode : null,
+      unitId: round.pathMeta ? round.pathMeta.unitId : null,
+      unitTitle: round.pathMeta ? round.pathMeta.unitTitle : '',
+      srsTag: round.srsTags ? (round.srsTags.get(qId) || '') : '',
       position: round.index + 1,
       total: round.queue.length,
       initialTotal: round.initialTotal,
@@ -900,7 +909,7 @@ function createDrill({
       retry: !!round.current.item.retry,
       freePractice: !!round.freePractice,
       question: {
-        id: round.current.question.question_id,
+        id: qId,
         ...questionPayload(round.current.question, node, round),
         options: round.current.options
       }
@@ -948,6 +957,59 @@ function createDrill({
     return { status: 200, body: roundPayload(round) };
   }
 
+  function startPathRound({ userId, mode, unitId = null, unitTitle = '', selectedEntries, passStreak = 3, onComplete = null }) {
+    if (!Array.isArray(selectedEntries) || !selectedEntries.length) {
+      return { status: 400, body: { error: '目前沒有可練習的題目' } };
+    }
+    pruneRounds();
+    roundSeq += 1;
+    const srsTags = new Map();
+    const queue = [];
+    selectedEntries.forEach(entry => {
+      if (!entry || !entry.question) return;
+      const qId = entry.question.question_id;
+      srsTags.set(qId, entry.srsTag || '');
+      queue.push({ question_id: qId, retry: false });
+    });
+    if (!queue.length) {
+      return { status: 400, body: { error: '目前沒有可練習的題目' } };
+    }
+    const modeLabel = mode === 'review'
+      ? '今日複習'
+      : mode === 'placement'
+        ? (unitTitle ? '跳級測試 · ' + unitTitle : '跳級測試')
+        : mode === 'unit'
+          ? (unitTitle || '關卡練習')
+          : (unitTitle ? '智能進階 · ' + unitTitle : '智能進階');
+    const round = {
+      roundId: roundPrefix + Date.now() + '_' + roundSeq,
+      userId,
+      taskId: null,
+      taskName: modeLabel,
+      freePractice: false,
+      pathMeta: { mode, unitId, unitTitle },
+      srsTags,
+      onComplete: typeof onComplete === 'function' ? onComplete : null,
+      passStreak: passStreak || 3,
+      queue,
+      index: 0,
+      initialTotal: queue.length,
+      combo: 0,
+      answeredCount: 0,
+      correctCount: 0,
+      retries: 0,
+      retryCount: new Map(),
+      mastered: new Set(),
+      wrong: new Map(),
+      pointsAwarded: 0,
+      startedAt: Date.now()
+    };
+    const current = prepareCurrent(round);
+    if (!current) return { status: 400, body: { error: '無法建立練習' } };
+    rounds.set(round.roundId, round);
+    return { status: 200, body: roundPayload(round) };
+  }
+
   async function answerRound({ userId, roundId, optionId, responseTime }) {
     const round = rounds.get(roundId);
     if (!round || String(round.userId) !== String(userId)) {
@@ -958,16 +1020,34 @@ function createDrill({
     if (!selected) return { status: 400, body: { error: '請選擇一個選項' } };
     const correct = optionId === round.current.answerId;
     const question = round.current.question;
-    const task = findTask(round.taskId);
+    const task = round.taskId !== null && round.taskId !== undefined ? findTask(round.taskId) : null;
     const passStreak = task ? (task.pass_streak || 3) : (round.passStreak || 3);
     const practicedAt = new Date().toISOString();
     let taskMastery;
+    let globalMastery = null;
     let pointsAwarded = 0;
     if (round.freePractice) {
-      const record = findTaskMastery(userId, round.taskId, question.question_id);
+      const record = round.taskId !== null && round.taskId !== undefined
+        ? findTaskMastery(userId, round.taskId, question.question_id)
+        : findMastery(userId, question.question_id);
       taskMastery = { box_level: record ? record.box_level || 0 : 0, becameMastered: false };
+    } else if (round.taskId === null) {
+      globalMastery = updateMastery(userId, question, correct, passStreak, practicedAt);
+      taskMastery = globalMastery;
+      if (globalMastery.becameMastered) round.mastered.add(question.question_id);
+      if (points && globalMastery.becameMastered) {
+        const awardRes = points.awardMastery({
+          userId,
+          toolId: key,
+          itemKey: question.question_id,
+          label: makeQuestionLabel(question, key),
+          at: practicedAt
+        });
+        pointsAwarded = awardRes.awarded;
+        round.pointsAwarded = (round.pointsAwarded || 0) + pointsAwarded;
+      }
     } else {
-      const globalMastery = updateMastery(userId, question, correct, passStreak, practicedAt);
+      globalMastery = updateMastery(userId, question, correct, passStreak, practicedAt);
       taskMastery = updateTaskMastery(userId, round.taskId, question, correct, passStreak, practicedAt);
       if (taskMastery.becameMastered) round.mastered.add(question.question_id);
       if (points && globalMastery.becameMastered) {
@@ -993,7 +1073,8 @@ function createDrill({
     }
 
     let retryAdded = false;
-    if (!correct) {
+    const isPlacement = Boolean(round.pathMeta && round.pathMeta.mode === 'placement');
+    if (!correct && !isPlacement) {
       const attempts = round.retryCount.get(question.question_id) || 0;
       if (attempts < 3) {
         round.retryCount.set(question.question_id, attempts + 1);
@@ -1029,6 +1110,7 @@ function createDrill({
       practicedAt,
       responseTime
     }) : {};
+    const srsInfo = globalMastery && globalMastery.srs ? globalMastery.srs : null;
     return {
       status: 200,
       body: {
@@ -1040,13 +1122,16 @@ function createDrill({
         retryAdded,
         becameMastered: taskMastery.becameMastered,
         boxLevel: taskMastery.box_level,
-        pointsAwarded
+        pointsAwarded,
+        srsTag: round.srsTags ? (round.srsTags.get(question.question_id) || '') : '',
+        nextReviewLabel: srsInfo ? srsInfo.nextReviewLabel : '',
+        nextReviewDate: srsInfo ? srsInfo.nextReviewDate : null
       }
     };
   }
 
   function roundSummary(round) {
-    const task = findTask(round.taskId);
+    const task = round.taskId !== null && round.taskId !== undefined ? findTask(round.taskId) : null;
     const progress = task ? serializeTask(task, round.userId) : null;
     const wrongQuestions = [];
     round.wrong.forEach((count, questionId) => {
@@ -1073,7 +1158,7 @@ function createDrill({
     };
   }
 
-  function nextRound({ userId, roundId }) {
+  async function nextRound({ userId, roundId }) {
     const round = rounds.get(roundId);
     if (!round || String(round.userId) !== String(userId)) {
       return { status: 404, body: { error: '練習已結束，請重新開始' } };
@@ -1083,6 +1168,9 @@ function createDrill({
     if (round.index >= round.queue.length) {
       const summary = roundSummary(round);
       rounds.delete(roundId);
+      if (round.pathMeta && round.onComplete) {
+        summary.pathResult = await round.onComplete(summary);
+      }
       return { status: 200, body: { done: true, summary } };
     }
     prepareCurrent(round);
@@ -1411,6 +1499,7 @@ function createDrill({
     updateMastery,
     updateTaskMastery,
     startRound,
+    startPathRound,
     answerRound,
     roundSummary,
     nextRound,

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>英文拆拆拆 · Syllable Harbor</title>
-<link rel="stylesheet" href="style.css?v=20261116-1">
+<link rel="stylesheet" href="style.css?v=20261221-1">
 </head>
 <body>
 <div class="app" id="app">
@@ -57,33 +57,51 @@
           </div>
         </header>
 
-        <div class="section-head">
-          <div>
-            <h2>今日任務</h2>
-            <p>完成任務，把每個詞練到「已掌握」。</p>
+        <div class="hall-tabs-bar">
+          <div class="hall-tabs" role="tablist" aria-label="練習模式">
+            <button type="button" class="hall-tab is-active" id="hall-tab-path" data-hall-tab="path" role="tab" aria-selected="true" aria-controls="hall-path-panel">🧭 航海進階</button>
+            <button type="button" class="hall-tab" id="hall-tab-tasks" data-hall-tab="tasks" role="tab" aria-selected="false" aria-controls="hall-tasks-panel">📋 今日任務 <span class="tab-badge" id="tasks-tab-badge" hidden>0</span></button>
+            <button type="button" class="hall-tab" id="hall-tab-free" data-hall-tab="free" role="tab" aria-selected="false" aria-controls="hall-free-panel">🗂️ 主題自由挑</button>
           </div>
           <button type="button" class="btn btn-soft" id="hall-parent-btn" hidden>管理設定</button>
         </div>
-        <div class="task-grid" id="task-grid"></div>
 
-        <div class="section-head free-head">
-          <div>
-            <h2>自由練習</h2>
-            <p>選一個主題，馬上開始 10 個詞；也可以先篩選難度。</p>
-          </div>
-          <div class="level-filter" id="level-filter" role="group" aria-label="難度篩選">
-            <button type="button" class="is-active" data-level="0">全部</button>
-            <button type="button" data-level="1">L1</button>
-            <button type="button" data-level="2">L2</button>
-            <button type="button" data-level="3">L3</button>
-          </div>
+        <div class="hall-panel" id="hall-path-panel" role="tabpanel" aria-labelledby="hall-tab-path">
+          <div id="path-dashboard"></div>
+          <div id="sea-tabs"></div>
+          <div id="path-map"></div>
         </div>
-        <div class="theme-grid" id="theme-grid"></div>
+
+        <div class="hall-panel" id="hall-tasks-panel" role="tabpanel" aria-labelledby="hall-tab-tasks" hidden>
+          <div class="section-head">
+            <div>
+              <h2>今日任務</h2>
+              <p>完成任務，把每個詞練到「已掌握」。</p>
+            </div>
+          </div>
+          <div class="task-grid" id="task-grid"></div>
+        </div>
+
+        <div class="hall-panel" id="hall-free-panel" role="tabpanel" aria-labelledby="hall-tab-free" hidden>
+          <div class="section-head free-head">
+            <div>
+              <h2>主題自由挑</h2>
+              <p>選一個主題，馬上開始 10 個詞；也可以先篩選難度。</p>
+            </div>
+            <div class="level-filter" id="level-filter" role="group" aria-label="難度篩選">
+              <button type="button" class="is-active" data-level="0">全部</button>
+              <button type="button" data-level="1">L1</button>
+              <button type="button" data-level="2">L2</button>
+              <button type="button" data-level="3">L3</button>
+            </div>
+          </div>
+          <div class="theme-grid" id="theme-grid"></div>
+        </div>
       </section>
 
       <section id="round-view" class="round-view" hidden>
         <div class="round-top">
-          <button type="button" class="text-btn" id="quit-round">← 返回任務</button>
+          <button type="button" class="text-btn" id="quit-round">← 返回航海進階</button>
           <div class="round-progress">
             <span id="round-progress-text">1 / 10</span>
             <span class="progress-track"><span id="round-progress-bar"></span></span>
@@ -95,6 +113,7 @@
           <div class="word-meta">
             <span class="chip chip-theme" id="word-theme"></span>
             <span class="chip chip-level" id="word-level"></span>
+            <span class="chip chip-srs" id="word-srs-tag" hidden></span>
           </div>
           <div class="meaning-line">
             <h2 id="word-meaning">動物</h2>
@@ -150,6 +169,7 @@
           <p class="eyebrow">Round Complete</p>
           <h1 id="summary-title">這一輪完成了</h1>
           <p class="summary-sub" id="summary-sub"></p>
+          <div class="summary-banner" id="summary-banner" hidden></div>
           <div class="summary-stats" id="summary-stats"></div>
           <div class="summary-progress" id="summary-progress"></div>
           <div class="summary-wrong" id="summary-wrong"></div>
@@ -199,6 +219,6 @@
 
   <div class="toast" id="toast" hidden></div>
 </div>
-<script src="app.js?v=20261116-1" defer></script>
+<script src="app.js?v=20261221-2" defer></script>
 </body>
 </html>

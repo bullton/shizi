@@ -7,6 +7,17 @@
     nodes: [],
     tasks: [],
     levelFilter: 0,
+    hallTab: 'path',
+    path: null,
+    pathLoading: false,
+    pathError: '',
+    selectedSeaId: '',
+    expandedUnitId: null,
+    showAllCoreSegments: false,
+    startingPath: false,
+    savingPrefs: false,
+    lastPathParams: null,
+    summarySeq: 0,
     mode: 'child',
     view: 'hall',
     round: null,
@@ -60,9 +71,20 @@
     soundBtn: $('#sound-btn'),
     helloName: $('#hello-name'),
     heroStats: $('#hero-stats'),
+    hallTabPath: $('#hall-tab-path'),
+    hallTabTasks: $('#hall-tab-tasks'),
+    hallTabFree: $('#hall-tab-free'),
+    tasksTabBadge: $('#tasks-tab-badge'),
+    hallPathPanel: $('#hall-path-panel'),
+    hallTasksPanel: $('#hall-tasks-panel'),
+    hallFreePanel: $('#hall-free-panel'),
+    pathDashboard: $('#path-dashboard'),
+    seaTabs: $('#sea-tabs'),
+    pathMap: $('#path-map'),
     taskGrid: $('#task-grid'),
     themeGrid: $('#theme-grid'),
     levelFilter: $('#level-filter'),
+    quitRound: $('#quit-round'),
     hallParentBtn: $('#hall-parent-btn'),
     parentChildBtn: $('#parent-child-btn'),
     parentStats: $('#parent-stats'),
@@ -76,6 +98,7 @@
     comboPill: $('#combo-pill'),
     wordTheme: $('#word-theme'),
     wordLevel: $('#word-level'),
+    wordSrsTag: $('#word-srs-tag'),
     wordMeaning: $('#word-meaning'),
     wordPos: $('#word-pos'),
     wordIpa: $('#word-ipa'),
@@ -102,6 +125,7 @@
     cardNext: $('#card-next'),
     summaryTitle: $('#summary-title'),
     summarySub: $('#summary-sub'),
+    summaryBanner: $('#summary-banner'),
     summaryStats: $('#summary-stats'),
     summaryProgress: $('#summary-progress'),
     summaryWrong: $('#summary-wrong'),
@@ -381,10 +405,62 @@
   }
 
   async function loadOverview() {
-    const overview = await api('/overview');
+    const [overview, pathData] = await Promise.all([
+      api('/overview'),
+      api('/path').catch(error => {
+        if (error && error.status === 401) throw error;
+        return { __error: error };
+      })
+    ]);
     state.overview = overview;
     state.nodes = Array.isArray(overview.nodes) ? overview.nodes : [];
     state.tasks = Array.isArray(overview.tasks) ? overview.tasks : [];
+    if (pathData && pathData.__error) {
+      state.pathError = (pathData.__error && pathData.__error.message) || '航海進階暫時載入失敗';
+      if (!state.path) state.path = null;
+    } else {
+      state.path = pathData || null;
+      state.pathError = '';
+      ensureSelectedSea();
+    }
+  }
+
+  function ensureSelectedSea() {
+    const chapters = (state.path && Array.isArray(state.path.chapters)) ? state.path.chapters : [];
+    if (!chapters.length) return;
+    if (state.selectedSeaId && chapters.some(ch => String(ch.id) === String(state.selectedSeaId))) return;
+    const currentId = state.path && state.path.currentUnitId;
+    if (currentId) {
+      const found = chapters.find(ch => (ch.units || []).some(u => String(u.id) === String(currentId)));
+      if (found) {
+        state.selectedSeaId = found.id;
+        return;
+      }
+    }
+    state.selectedSeaId = chapters[0].id;
+  }
+
+  async function reloadPath() {
+    if (state.pathLoading) return;
+    state.pathLoading = true;
+    state.pathError = '';
+    renderHall();
+    try {
+      const data = await api('/path');
+      state.path = data || null;
+      state.pathError = '';
+      ensureSelectedSea();
+    } catch (error) {
+      if (error.status === 401) {
+        showLocked();
+        return;
+      }
+      state.pathError = error.message || '航海進階載入失敗';
+      toast(state.pathError);
+    } finally {
+      state.pathLoading = false;
+      renderHall();
+    }
   }
 
   async function refreshOverview() {
@@ -448,6 +524,388 @@
       '</strong><span>' + esc(label) + '</span></div>';
   }
 
+  function srsTagMeta(tag) {
+    if (!tag) return null;
+    if (tag === 'wrong_review' || tag === 'cross_review') {
+      return { label: '🔁 錯題重練', cls: 'is-wrong' };
+    }
+    if (tag === 'due_review') {
+      return { label: '📅 到期複習', cls: 'is-due' };
+    }
+    if (tag === 'new') {
+      return { label: '✨ 新詞探索', cls: 'is-new' };
+    }
+    if (tag === 'placement') {
+      return { label: '🚀 跳級測試', cls: 'is-placement' };
+    }
+    return null;
+  }
+
+  function isCoreUnit(unit) {
+    if (!unit) return false;
+    if (unit.isCore === true || unit.kind === 'core' || unit.group === 'core' || unit.section === 'core') return true;
+    const id = String(unit.id || '').toLowerCase();
+    const title = String(unit.title || '');
+    return id.includes('core') || title.includes('核心詞') || title.includes('核心航段');
+  }
+
+  function starsHTML(count) {
+    const filled = Math.max(0, Math.min(3, Number(count) || 0));
+    let out = '<span class="path-stars" aria-label="星級 ' + filled + ' / 3">';
+    for (let i = 0; i < 3; i += 1) {
+      out += i < filled ? '<span class="star-on">★</span>' : '<span class="star-off">★</span>';
+    }
+    out += '</span>';
+    return out;
+  }
+
+  function syncHallTabs() {
+    const tab = state.hallTab || 'path';
+    const mapping = [
+      { key: 'path', btn: els.hallTabPath, panel: els.hallPathPanel },
+      { key: 'tasks', btn: els.hallTabTasks, panel: els.hallTasksPanel },
+      { key: 'free', btn: els.hallTabFree, panel: els.hallFreePanel }
+    ];
+    mapping.forEach(item => {
+      const active = tab === item.key;
+      if (item.btn) {
+        item.btn.classList.toggle('is-active', active);
+        item.btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      }
+      if (item.panel) item.panel.hidden = !active;
+    });
+    if (els.tasksTabBadge) {
+      const pending = (state.tasks || []).filter(task => !(Number(task.total) > 0 && Number(task.mastered) >= Number(task.total))).length;
+      if (pending > 0) {
+        els.tasksTabBadge.textContent = String(pending);
+        els.tasksTabBadge.hidden = false;
+      } else {
+        els.tasksTabBadge.hidden = true;
+      }
+    }
+  }
+
+  function renderPathDashboard(path) {
+    if (!els.pathDashboard) return;
+    const daily = path.daily || {};
+    const forecast = path.forecast || {};
+    const todayPracticed = Number(daily.todayPracticed) || 0;
+    const dailyGoal = Number(daily.dailyGoal) || 15;
+    const preferredCount = Number(daily.preferredCount) || 10;
+    const goalPct = Math.max(0, Math.min(100, Number(daily.goalPct) || (dailyGoal ? Math.round((todayPracticed / dailyGoal) * 100) : 0)));
+    const goalMet = !!daily.goalMet || todayPracticed >= dailyGoal;
+    const streakDays = Number(daily.streakDays) || 0;
+    const practicedToday = !!daily.practicedToday;
+    const dueToday = Number(forecast.dueToday) || 0;
+    const wrongDueToday = Number(forecast.wrongDueToday) || 0;
+    const dueTomorrow = Number(forecast.dueTomorrow) || 0;
+    const dueNext7Days = Number(forecast.dueNext7Days) || 0;
+
+    const goalOptions = [10, 15, 20, 30].map(goal =>
+      '<button type="button" class="pref-pill' + (dailyGoal === goal ? ' is-active' : '') + '" data-pref-goal="' + goal + '"' + (state.savingPrefs ? ' disabled' : '') + ' aria-pressed="' + (dailyGoal === goal ? 'true' : 'false') + '">' + goal + ' 詞</button>'
+    ).join('');
+
+    const countOptions = [
+      { value: 5, label: '⚡ 快速 5 詞' },
+      { value: 10, label: '🧭 標準 10 詞' },
+      { value: 15, label: '🚀 衝刺 15 詞' }
+    ].map(item =>
+      '<button type="button" class="count-pill' + (preferredCount === item.value ? ' is-active' : '') + '" data-pref-count="' + item.value + '"' + (state.savingPrefs ? ' disabled' : '') + ' aria-pressed="' + (preferredCount === item.value ? 'true' : 'false') + '">' + item.label + '</button>'
+    ).join('');
+
+    const streakHTML = streakDays > 0
+      ? '<span class="streak-pill' + (!practicedToday ? ' is-remind' : '') + '">🔥 連續 ' + streakDays + ' 天' + (!practicedToday ? ' · 練 1 局延續連勝' : '') + '</span>'
+      : '<span class="streak-pill">🧭 今天啟航第 1 天連勝</span>';
+
+    const wrongPart = wrongDueToday > 0
+      ? '（含錯詞 <strong class="forecast-wrong">' + wrongDueToday + '</strong>）'
+      : '';
+
+    els.pathDashboard.innerHTML =
+      '<div class="path-dashboard">' +
+        '<div class="path-dash-top">' +
+          '<div class="path-goal-card">' +
+            '<div class="path-goal-head">' +
+              '<p class="path-goal-title">今日已練 <strong>' + todayPracticed + '</strong> / ' + dailyGoal + ' 詞</p>' +
+              (goalMet ? '<span class="goal-met-pill">🎉 今日達標！</span>' : '') +
+              streakHTML +
+            '</div>' +
+            '<div class="path-goal-track' + (goalMet ? ' is-met' : '') + '" role="progressbar" aria-valuenow="' + goalPct + '" aria-valuemin="0" aria-valuemax="100" aria-label="今日航海進度">' +
+              '<span style="width:' + goalPct + '%"></span>' +
+            '</div>' +
+            '<div class="pref-row">' +
+              '<span class="pref-label">每日目標：</span>' +
+              '<div class="pref-pills" role="group" aria-label="每日目標詞數">' + goalOptions + '</div>' +
+            '</div>' +
+            '<div class="path-summary-mini">' +
+              '<span>🔓 已解鎖 ' + fmtInt(path.unlockedCount) + ' / ' + fmtInt(path.totalUnits) + ' 關</span>' +
+              '<span>👑 皇冠 ' + fmtInt(path.crownedCount) + ' 關</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="path-dash-actions">' +
+            '<div class="count-picker" role="group" aria-label="每輪詞量">' + countOptions + '</div>' +
+            '<div class="path-cta-group">' +
+              '<button type="button" class="btn btn-primary" data-path-start="smart"' + (state.startingPath ? ' disabled' : '') + '>🎯 繼續智能進階</button>' +
+              '<button type="button" class="btn btn-review" data-path-start="review"' + (state.startingPath ? ' disabled' : '') + '>🔁 錯題與到期複習' + (dueToday > 0 ? ' <span class="action-badge">' + dueToday + '</span>' : '') + '</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="path-forecast" aria-live="polite">' +
+          '<span>📅 今日待複習 <strong>' + dueToday + '</strong> 詞' + wrongPart + '</span>' +
+          '<span class="path-forecast-dot" aria-hidden="true">·</span>' +
+          '<span>明日預計 <strong>' + dueTomorrow + '</strong> 詞</span>' +
+          '<span class="path-forecast-dot" aria-hidden="true">·</span>' +
+          '<span>未來 7 日 <strong>' + dueNext7Days + '</strong> 詞</span>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function renderSeaTabs(path) {
+    if (!els.seaTabs) return;
+    const chapters = Array.isArray(path.chapters) ? path.chapters : [];
+    if (!chapters.length) {
+      els.seaTabs.innerHTML = '';
+      return;
+    }
+    ensureSelectedSea();
+    els.seaTabs.innerHTML = '<div class="sea-tabs" role="tablist" aria-label="選擇海域">' + chapters.map(ch => {
+      const active = String(ch.id) === String(state.selectedSeaId);
+      const total = Number(ch.total) || 0;
+      const mastered = Number(ch.mastered) || 0;
+      const pct = total ? Math.max(0, Math.min(100, Math.round((mastered / total) * 100))) : 0;
+      return '<button type="button" class="sea-tab' + (active ? ' is-active' : '') + '" data-sea-tab="' + esc(ch.id) + '" role="tab" aria-selected="' + (active ? 'true' : 'false') + '">' +
+        '<strong>' + esc(ch.title) + '</strong>' +
+        '<span>已掌握 ' + fmtInt(mastered) + ' / ' + fmtInt(total) + ' 詞（' + pct + '%）</span>' +
+        '<span class="sea-tab-bar" aria-hidden="true"><i style="width:' + pct + '%"></i></span>' +
+      '</button>';
+    }).join('') + '</div>';
+  }
+
+  function unitPopoverHTML(unit, preferredCount) {
+    const dueCount = Number(unit.dueCount) || 0;
+    const wrongDueCount = Number(unit.wrongDueCount) || 0;
+    const previewWords = Array.isArray(unit.previewWords) ? unit.previewWords.slice(0, 6) : [];
+    const wordsHTML = previewWords.length
+      ? '<div class="preview-words" aria-label="預覽單詞">' + previewWords.map(w => '<span class="preview-word-chip">' + esc(w) + '</span>').join('') + '</div>'
+      : '';
+    const sub = unit.subtitle ? '<p class="path-popover-sub">' + esc(unit.subtitle) + '</p>' : '';
+
+    if (unit.unlocked) {
+      return '<div class="path-popover" role="region" aria-label="' + esc(unit.title) + ' 關卡詳情">' +
+        '<div class="path-popover-head">' +
+          '<h4>' + esc(unit.title) + '</h4>' +
+          '<button type="button" class="path-popover-close" data-unit-close aria-label="關閉">×</button>' +
+        '</div>' +
+        sub + wordsHTML +
+        '<div class="path-popover-stats">' +
+          '<span>已掌握 ' + fmtInt(unit.mastered) + ' / ' + fmtInt(unit.total) + ' 詞</span>' +
+          (dueCount > 0 ? '<span style="color:var(--coral)">待複習 ' + dueCount + ' 詞' + (wrongDueCount > 0 ? '（含錯詞 ' + wrongDueCount + '）' : '') + '</span>' : '') +
+        '</div>' +
+        '<button type="button" class="btn btn-primary" data-path-unit-start="' + esc(unit.id) + '"' + (state.startingPath ? ' disabled' : '') + '>開始本關（' + preferredCount + ' 詞）</button>' +
+      '</div>';
+    }
+
+    return '<div class="path-popover is-locked" role="region" aria-label="' + esc(unit.title) + ' 關卡未解鎖">' +
+      '<div class="path-popover-head">' +
+        '<h4>🔒 ' + esc(unit.title) + '</h4>' +
+        '<button type="button" class="path-popover-close" data-unit-close aria-label="關閉">×</button>' +
+      '</div>' +
+      sub + wordsHTML +
+      '<div class="path-popover-stats">' +
+        '<span>完成上一關自動解鎖</span>' +
+        '<span>共 ' + fmtInt(unit.total) + ' 詞</span>' +
+      '</div>' +
+      '<button type="button" class="btn btn-review" data-path-placement="' + esc(unit.id) + '"' + (state.startingPath ? ' disabled' : '') + '>🚀 參加跳級測試（5 詞 ≥ 80% 解鎖）</button>' +
+    '</div>';
+  }
+
+  function renderUnitSteps(units, startIdx, path, preferredCount) {
+    const circumference = 2 * Math.PI * 38;
+    return units.map((unit, idx) => {
+      const displayNum = startIdx + idx + 1;
+      const pos = idx % 4;
+      const status = unit.status || (unit.unlocked ? 'active' : 'locked');
+      const isCurrent = String(unit.id) === String(path.currentUnitId || '');
+      const masteryPct = Math.max(0, Math.min(100, Number(unit.masteryPct) || 0));
+      const ringPct = status === 'locked' ? 0 : masteryPct;
+      const dashOffset = circumference * (1 - ringPct / 100);
+      const dueCount = Number(unit.dueCount) || 0;
+      const expanded = String(state.expandedUnitId || '') === String(unit.id);
+      const centerIcon = status === 'crowned' ? '👑' : (status === 'locked' ? '🔒' : String(displayNum));
+
+      return '<div class="path-step pos-' + pos + '">' +
+        '<div class="path-node-wrap is-' + esc(status) + '">' +
+          (isCurrent ? '<span class="path-start-flag" aria-hidden="true">起航</span>' : '') +
+          '<button type="button" class="path-node is-' + esc(status) + (isCurrent ? ' is-current' : '') + '" data-unit-toggle="' + esc(unit.id) + '" aria-expanded="' + (expanded ? 'true' : 'false') + '" aria-label="' + esc(unit.title) + '，掌握 ' + fmtInt(unit.mastered) + ' / ' + fmtInt(unit.total) + ' 詞' + (status === 'locked' ? '，未解鎖' : '') + '">' +
+            '<svg class="path-ring" viewBox="0 0 86 86" aria-hidden="true">' +
+              '<circle class="path-ring-bg" cx="43" cy="43" r="38"></circle>' +
+              '<circle class="path-ring-fill" cx="43" cy="43" r="38" stroke-dasharray="' + circumference.toFixed(2) + '" stroke-dashoffset="' + dashOffset.toFixed(2) + '"></circle>' +
+            '</svg>' +
+            '<span class="path-node-core" aria-hidden="true">' + centerIcon + '</span>' +
+            (dueCount > 0 && unit.unlocked ? '<span class="node-due-dot" title="待複習 ' + dueCount + ' 詞">' + dueCount + '</span>' : '') +
+          '</button>' +
+          '<div class="path-node-label">' +
+            '<span class="path-node-title">' + esc(unit.title) + '</span>' +
+            '<div class="path-node-meta">' +
+              '<span>' + fmtInt(unit.mastered) + '/' + fmtInt(unit.total) + ' 詞</span>' +
+              (unit.unlocked ? starsHTML(unit.stars) : '') +
+              (dueCount > 0 && unit.unlocked ? '<span class="due-mini-pill">待複習 ' + dueCount + '</span>' : '') +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        (expanded ? unitPopoverHTML(unit, preferredCount) : '') +
+      '</div>';
+    }).join('');
+  }
+
+  function renderPathMap(path) {
+    if (!els.pathMap) return;
+    const chapters = Array.isArray(path.chapters) ? path.chapters : [];
+    if (!chapters.length) {
+      els.pathMap.innerHTML = '<div class="path-state-box"><h3>航海圖準備中</h3><p>目前還沒有可挑戰的海域關卡，可以先試試「主題自由挑」。</p></div>';
+      return;
+    }
+    ensureSelectedSea();
+    const chapter = chapters.find(ch => String(ch.id) === String(state.selectedSeaId)) || chapters[0];
+    const units = Array.isArray(chapter.units) ? chapter.units : [];
+    const preferredCount = Number((path.daily && path.daily.preferredCount) || 10);
+    const chTotal = Number(chapter.total) || 0;
+    const chMastered = Number(chapter.mastered) || 0;
+    const chPct = chTotal ? Math.max(0, Math.min(100, Math.round((chMastered / chTotal) * 100))) : 0;
+
+    const themeUnits = units.filter(u => !isCoreUnit(u));
+    const coreUnits = units.filter(u => isCoreUnit(u));
+
+    let bodyHTML = '';
+    if (themeUnits.length && coreUnits.length) {
+      bodyHTML += '<div class="path-zone-head"><strong>🏝️ 生活主題島</strong><span>' + themeUnits.length + ' 關</span></div>';
+      bodyHTML += '<div class="path-track">' + renderUnitSteps(themeUnits, 0, path, preferredCount) + '</div>';
+
+      let visibleCore = coreUnits;
+      let coreStartOffset = themeUnits.length;
+      let toggleBtn = '';
+      if (coreUnits.length > 6) {
+        if (!state.showAllCoreSegments) {
+          let focusIdx = coreUnits.findIndex(u => String(u.id) === String(path.currentUnitId || ''));
+          if (focusIdx < 0) focusIdx = coreUnits.findIndex(u => u.unlocked && u.status !== 'crowned');
+          if (focusIdx < 0) focusIdx = 0;
+          const start = Math.max(0, Math.min(coreUnits.length - 5, focusIdx - 1));
+          const end = Math.min(coreUnits.length, start + 5);
+          visibleCore = coreUnits.slice(start, end);
+          coreStartOffset = themeUnits.length + start;
+          toggleBtn = '<div class="core-toggle-wrap"><button type="button" class="btn btn-soft" data-toggle-core-segments>展開全部航段（共 ' + coreUnits.length + ' 段）</button></div>';
+        } else {
+          toggleBtn = '<div class="core-toggle-wrap"><button type="button" class="btn btn-ghost" data-toggle-core-segments>收起部分航段</button></div>';
+        }
+      }
+
+      bodyHTML += '<div class="path-zone-head is-core"><strong>⛵ 核心詞航段</strong><span>' + coreUnits.length + ' 段</span></div>';
+      bodyHTML += '<div class="path-track">' + renderUnitSteps(visibleCore, coreStartOffset, path, preferredCount) + '</div>';
+      bodyHTML += toggleBtn;
+    } else {
+      bodyHTML += '<div class="path-track">' + renderUnitSteps(units, 0, path, preferredCount) + '</div>';
+    }
+
+    els.pathMap.innerHTML =
+      '<section class="sea-stage">' +
+        '<header class="chapter-banner">' +
+          '<div class="chapter-banner-copy">' +
+            '<h3>' + esc(chapter.title) + '</h3>' +
+            (chapter.subtitle ? '<p>' + esc(chapter.subtitle) + '</p>' : '') +
+          '</div>' +
+          '<div class="chapter-progress">' +
+            '<span>已掌握 ' + fmtInt(chMastered) + ' / ' + fmtInt(chTotal) + ' 詞</span>' +
+            '<div class="chapter-progress-bar" aria-hidden="true"><i style="width:' + chPct + '%"></i></div>' +
+          '</div>' +
+        '</header>' +
+        bodyHTML +
+      '</section>';
+  }
+
+  function renderPath() {
+    if (!els.pathDashboard || !els.pathMap || !els.seaTabs) return;
+    if (state.pathLoading && !state.path) {
+      els.pathDashboard.innerHTML = '';
+      els.seaTabs.innerHTML = '';
+      els.pathMap.innerHTML = '<div class="path-state-box"><h3>正在載入航海進階…</h3><p>請稍候片刻。</p></div>';
+      return;
+    }
+    if (!state.path) {
+      els.pathDashboard.innerHTML = '';
+      els.seaTabs.innerHTML = '';
+      els.pathMap.innerHTML = '<div class="path-state-box"><h3>暫時無法載入航海進階</h3><p>' + esc(state.pathError || '請稍後再試，或先到「主題自由挑」練習。') + '</p><button type="button" class="btn btn-soft" data-retry-path>重新載入</button></div>';
+      return;
+    }
+    renderPathDashboard(state.path);
+    renderSeaTabs(state.path);
+    renderPathMap(state.path);
+  }
+
+  async function savePathPrefs(patch) {
+    if (state.savingPrefs || !state.path) return;
+    state.savingPrefs = true;
+    renderPathDashboard(state.path);
+    try {
+      const res = await api('/path/prefs', {
+        method: 'PUT',
+        body: patch
+      });
+      const nextDaily = (res && res.daily) ? res.daily : res;
+      if (state.path && nextDaily) {
+        state.path.daily = Object.assign({}, state.path.daily || {}, nextDaily);
+      }
+    } catch (error) {
+      if (error.status === 401) {
+        showLocked();
+        return;
+      }
+      toast(error.message || '儲存偏好失敗');
+    } finally {
+      state.savingPrefs = false;
+      if (state.path) renderPath();
+    }
+  }
+
+  async function startPath(mode, unitId, countOverride) {
+    if (state.startingPath || state.busy) return;
+    state.startingPath = true;
+    state.busy = true;
+    const preferredCount = Number((state.path && state.path.daily && state.path.daily.preferredCount) || 10);
+    const count = mode === 'placement' ? 5 : (Number(countOverride) || preferredCount);
+    const body = { mode, count };
+    if (unitId) body.unitId = unitId;
+    if (state.path) renderPath();
+    try {
+      const payload = await api('/path/start', { method: 'POST', body });
+      if (!payload || !Array.isArray(payload.words) || !payload.words.length) {
+        toast((payload && payload.notice) || '目前沒有可練習的單詞');
+        return;
+      }
+      if (payload.notice) toast(payload.notice);
+      state.lastPathParams = { mode: payload.mode || mode, unitId: payload.unitId || unitId || null, count };
+      state.expandedUnitId = null;
+      startRoundSession(payload, {
+        taskId: null,
+        taskName: payload.unitTitle || (mode === 'review' ? '錯題與到期複習' : (mode === 'placement' ? '跳級測試' : '智能進階')),
+        isPath: true,
+        sessionId: payload.sessionId || null,
+        pathMode: payload.mode || mode,
+        pathUnitId: payload.unitId || unitId || null,
+        pathUnitTitle: payload.unitTitle || ''
+      });
+    } catch (error) {
+      if (error.status === 401) {
+        showLocked();
+        return;
+      }
+      toast(error.message || '無法開始航海練習');
+    } finally {
+      state.startingPath = false;
+      state.busy = false;
+      if (state.view === 'hall' && state.path) renderPath();
+    }
+  }
+
   function renderHall() {
     const stats = (state.overview && state.overview.stats) || {};
     els.helloName.textContent = state.user.nickname || state.user.username;
@@ -458,6 +916,8 @@
       heroStat(fmtInt(stats.recent7), ' 次', '近七日')
     ].join('');
 
+    syncHallTabs();
+    renderPath();
     renderTasks();
     renderThemes();
     $$('#level-filter button').forEach(button => {
@@ -528,6 +988,11 @@
       taskName: meta.taskName || '自由練習',
       task: payload.task || null,
       practice: meta.practice || null,
+      isPath: !!meta.isPath,
+      sessionId: meta.sessionId || null,
+      pathMode: meta.pathMode || null,
+      pathUnitId: meta.pathUnitId || null,
+      pathUnitTitle: meta.pathUnitTitle || '',
       queue: words,
       index: 0,
       total: words.length,
@@ -582,8 +1047,22 @@
     const round = state.round;
     if (!round || !round.current) return;
     const word = round.current;
+    if (els.quitRound) {
+      els.quitRound.textContent = round.isPath ? '← 返回航海進階' : '← 返回任務';
+    }
     els.wordTheme.textContent = word.themeLabel || nodeTitle(word.theme);
     els.wordLevel.textContent = 'L' + word.level;
+    if (els.wordSrsTag) {
+      const srsTag = word.srsTag || (round.pathMode === 'placement' ? 'placement' : '');
+      const meta = srsTagMeta(srsTag);
+      if (meta) {
+        els.wordSrsTag.textContent = meta.label;
+        els.wordSrsTag.className = 'chip chip-srs ' + meta.cls;
+        els.wordSrsTag.hidden = false;
+      } else {
+        els.wordSrsTag.hidden = true;
+      }
+    }
     els.wordMeaning.textContent = word.meaning;
     els.wordPos.textContent = word.posLabel || '';
     els.wordIpa.textContent = word.ipa || '';
@@ -696,14 +1175,16 @@
     const order = round.slots.map(block => block.id);
     const responseTime = Date.now() - round.wordShownAt;
     try {
+      const body = {
+        taskId: round.taskId,
+        wordId: round.current.id,
+        order,
+        responseTime
+      };
+      if (round.isPath && round.sessionId) body.sessionId = round.sessionId;
       const result = await api('/answer', {
         method: 'POST',
-        body: {
-          taskId: round.taskId,
-          wordId: round.current.id,
-          order,
-          responseTime
-        }
+        body
       });
       if (result.correct) {
         round.correctAttempts += 1;
@@ -748,15 +1229,17 @@
     if (!round || round.answered || state.busy) return;
     state.busy = true;
     try {
+      const body = {
+        taskId: round.taskId,
+        wordId: round.current.id,
+        reveal: true,
+        order: round.slots.map(block => block && block.id).filter(Boolean),
+        responseTime: Date.now() - round.wordShownAt
+      };
+      if (round.isPath && round.sessionId) body.sessionId = round.sessionId;
       const result = await api('/answer', {
         method: 'POST',
-        body: {
-          taskId: round.taskId,
-          wordId: round.current.id,
-          reveal: true,
-          order: round.slots.map(block => block && block.id).filter(Boolean),
-          responseTime: Date.now() - round.wordShownAt
-        }
+        body
       });
       round.answered = true;
       round.revealed = true;
@@ -802,21 +1285,27 @@
       els.cardExample.innerHTML = '';
     }
     const ptsAwarded = Number(result && result.pointsAwarded) || 0;
+    let masteryText = '';
     if (revealed) {
-      els.cardMastery.textContent = '先看答案，下一次再自己拼。';
+      masteryText = '先看答案，下一次再自己拼。';
     } else if (result && result.becameMastered) {
-      els.cardMastery.textContent = ptsAwarded > 0
+      masteryText = ptsAwarded > 0
         ? '已掌握！連續兩次拼對（+' + fmtInt(ptsAwarded) + ' 商城積分）。'
         : '已掌握！連續兩次拼對。';
     } else if (result && result.boxLevel === 3) {
-      els.cardMastery.textContent = ptsAwarded > 0
+      masteryText = ptsAwarded > 0
         ? '已掌握，繼續保持（+' + fmtInt(ptsAwarded) + ' 商城積分）。'
         : '已掌握，繼續保持。';
     } else {
-      els.cardMastery.textContent = ptsAwarded > 0
+      masteryText = ptsAwarded > 0
         ? '拼對了！獲得 +' + fmtInt(ptsAwarded) + ' 商城積分。'
         : '拼對了！再拼對一次就會掌握。';
     }
+    const nextReviewLabel = result && result.srs && result.srs.nextReviewLabel ? String(result.srs.nextReviewLabel) : '';
+    if (nextReviewLabel) {
+      masteryText += ' · 下次複習：' + nextReviewLabel;
+    }
+    els.cardMastery.textContent = masteryText;
     const isLast = round && round.index + 1 >= round.queue.length;
     els.cardNext.textContent = isLast ? '完成這一輪 →' : '下一個 →';
     els.wordCardBackdrop.hidden = false;
@@ -840,7 +1329,7 @@
     renderRound();
   }
 
-  function finishRound() {
+  async function finishRound() {
     const round = state.round;
     if (!round) return;
     const wrongMap = new Map();
@@ -852,9 +1341,11 @@
       else wrongMap.set(key, { word: item.word, count: item.count || 1 });
     });
     const attempts = round.correctAttempts + round.wrongAttemptsTotal;
+    state.summarySeq = (state.summarySeq || 0) + 1;
+    const seq = state.summarySeq;
     state.lastRound = round;
     state.summary = {
-      title: round.taskId ? '任務完成了' : '這一輪完成了',
+      title: round.isPath ? '航段完成了' : (round.taskId ? '任務完成了' : '這一輪完成了'),
       sub: round.taskName,
       total: round.total,
       correct: round.correctAttempts,
@@ -864,21 +1355,72 @@
       pointsAwarded: round.pointsAwarded || 0,
       taskProgress: round.taskProgress,
       wrongWords: Array.from(wrongMap.values()),
-      mode: round.practice ? 'practice' : 'task',
+      mode: round.isPath ? 'path' : (round.practice ? 'practice' : 'task'),
       taskId: round.taskId,
-      practice: round.practice
+      practice: round.practice,
+      isPath: !!round.isPath,
+      pathMode: round.pathMode || null,
+      pathResult: null
     };
     state.round = null;
     state.view = 'summary';
     renderAll();
+
+    if (round.isPath && round.sessionId) {
+      try {
+        const pathResult = await api('/path/complete', {
+          method: 'POST',
+          body: { sessionId: round.sessionId }
+        });
+        if (state.summarySeq === seq && state.summary) {
+          state.summary.pathResult = pathResult || null;
+          if (pathResult && state.path) {
+            if (pathResult.daily) state.path.daily = Object.assign({}, state.path.daily || {}, pathResult.daily);
+            if (pathResult.forecast) state.path.forecast = Object.assign({}, state.path.forecast || {}, pathResult.forecast);
+          }
+          if (state.view === 'summary') renderSummary();
+        }
+      } catch (error) {
+        if (error.status === 401) {
+          showLocked();
+          return;
+        }
+        toast(error.message || '更新航段進度失敗');
+      }
+    }
+
     refreshOverview();
   }
 
   function renderSummary() {
     const summary = state.summary;
     if (!summary) return;
-    els.summaryTitle.textContent = summary.title;
-    els.summarySub.textContent = summary.sub ? '任務：' + summary.sub : '';
+    const pr = summary.pathResult || null;
+    const isPath = !!(summary.isPath || pr);
+    const unlockedObj = pr && pr.unlockedUnit;
+    const unlockedTitle = unlockedObj
+      ? (typeof unlockedObj === 'string' ? unlockedObj : (unlockedObj.title || unlockedObj.unitTitle || ''))
+      : (pr && pr.unitTitle ? pr.unitTitle : '');
+    const unlockedId = (unlockedObj && typeof unlockedObj === 'object' && unlockedObj.id)
+      ? unlockedObj.id
+      : (pr && (pr.unlockedUnitId || pr.unitId)) || null;
+
+    if (els.summaryBanner) {
+      if (pr && pr.placementPassed) {
+        els.summaryBanner.className = 'summary-banner is-success';
+        els.summaryBanner.textContent = '🎉 跳級成功！已解鎖「' + (unlockedTitle || '新') + '」航段！';
+        els.summaryBanner.hidden = false;
+      } else if (pr && (pr.mode === 'placement' || summary.pathMode === 'placement') && !pr.placementPassed) {
+        els.summaryBanner.className = 'summary-banner is-retry';
+        els.summaryBanner.textContent = '差一點點！正確率需達 80%，再試一次或先從前面航段啟航吧。';
+        els.summaryBanner.hidden = false;
+      } else {
+        els.summaryBanner.hidden = true;
+      }
+    }
+
+    els.summaryTitle.textContent = (pr && pr.placementPassed) ? '恭喜跳級通過！' : summary.title;
+    els.summarySub.textContent = summary.sub ? (isPath ? '航段：' + summary.sub : '任務：' + summary.sub) : '';
     const ptsAwarded = Number(summary.pointsAwarded) || 0;
     const statsCards = [
       ['完成', summary.total, '詞'],
@@ -899,10 +1441,26 @@
     const pointsHint = ptsAwarded === 0
       ? '<p class="task-foot-note" style="margin-top:8px">掌握單詞後，每詞可獲 +5 商城積分。</p>'
       : '';
-    if (summary.taskProgress) {
+    if (isPath && pr && pr.daily) {
+      const daily = pr.daily;
+      const forecast = pr.forecast || (state.path && state.path.forecast) || {};
+      const todayPracticed = Number(daily.todayPracticed) || 0;
+      const dailyGoal = Number(daily.dailyGoal) || 15;
+      const goalPct = Math.max(0, Math.min(100, Number(daily.goalPct) || (dailyGoal ? Math.round((todayPracticed / dailyGoal) * 100) : 0)));
+      const goalMet = !!daily.goalMet || todayPracticed >= dailyGoal;
+      const streakDays = Number(daily.streakDays) || 0;
+      els.summaryProgress.innerHTML =
+        '<div class="summary-daily-box">' +
+          '<div class="progress-line"><span>今日進度' + (goalMet ? ' · 🎉 已達標' : '') + '</span><strong>' + todayPracticed + ' / ' + dailyGoal + ' 詞' + (streakDays > 0 ? ' · 🔥 連續 ' + streakDays + ' 天' : '') + '</strong></div>' +
+          '<div class="path-goal-track' + (goalMet ? ' is-met' : '') + '"><span style="width:' + goalPct + '%"></span></div>' +
+          '<p class="task-foot-note" style="margin:8px 0 0">📅 今日待複習 ' + fmtInt(forecast.dueToday) + ' 詞 · 明日預計 ' + fmtInt(forecast.dueTomorrow) + ' 詞 · 未來 7 日 ' + fmtInt(forecast.dueNext7Days) + ' 詞</p>' +
+        '</div>' + pointsHint;
+    } else if (summary.taskProgress) {
       const progress = Math.max(0, Math.min(100, Number(summary.taskProgress.progress) || 0));
       els.summaryProgress.innerHTML = '<div class="progress-line"><span>任務掌握 <strong>' + fmtInt(summary.taskProgress.mastered) + '</strong> / ' + fmtInt(summary.taskProgress.total) + '</span><span>' + fmtPct(progress) + '%</span></div>' +
         '<span class="progress-track is-honey"><span style="width:' + progress + '%"></span></span>' + pointsHint;
+    } else if (isPath) {
+      els.summaryProgress.innerHTML = '<p class="task-foot-note">正在同步航海進度與複習排程…</p>' + pointsHint;
     } else {
       els.summaryProgress.innerHTML = '<p class="task-foot-note">自由練習不計入任務進度。已掌握 ' + fmtInt(summary.mastered) + ' 個詞。</p>' + pointsHint;
     }
@@ -913,6 +1471,13 @@
       ).join('');
     } else {
       els.summaryWrong.innerHTML = '<h3>這一輪沒有錯詞</h3><p class="task-foot-note">全部拼對，很不錯。</p>';
+    }
+
+    if (els.summaryBack) {
+      els.summaryBack.textContent = isPath ? '返回航海進階' : '返回任務';
+    }
+    if (els.summaryAgain) {
+      els.summaryAgain.textContent = (pr && pr.placementPassed && unlockedId) ? '開始本關練習' : '再練一輪';
     }
   }
 
@@ -1213,6 +1778,13 @@
   /* ===== Events ===== */
   document.addEventListener('pointerdown', () => { state.hasInteracted = true; }, { once: true });
 
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && state.mode === 'child' && state.view === 'hall' && state.expandedUnitId) {
+      state.expandedUnitId = null;
+      if (state.path) renderPathMap(state.path);
+    }
+  });
+
   document.addEventListener('click', event => {
     const target = event.target.closest('button, [data-mode]');
     if (!target) return;
@@ -1239,6 +1811,75 @@
 
     if (target.id === 'parent-child-btn') {
       setMode('child');
+      return;
+    }
+
+    if (target.matches('[data-hall-tab]')) {
+      state.hallTab = target.dataset.hallTab;
+      state.expandedUnitId = null;
+      syncHallTabs();
+      return;
+    }
+
+    if (target.matches('[data-retry-path]')) {
+      reloadPath();
+      return;
+    }
+
+    if (target.matches('[data-sea-tab]')) {
+      state.selectedSeaId = target.dataset.seaTab;
+      state.expandedUnitId = null;
+      state.showAllCoreSegments = false;
+      if (state.path) {
+        renderSeaTabs(state.path);
+        renderPathMap(state.path);
+      }
+      return;
+    }
+
+    if (target.matches('[data-toggle-core-segments]')) {
+      state.showAllCoreSegments = !state.showAllCoreSegments;
+      if (state.path) renderPathMap(state.path);
+      return;
+    }
+
+    if (target.matches('[data-pref-goal]')) {
+      const goal = Number(target.dataset.prefGoal);
+      if (goal) savePathPrefs({ dailyGoal: goal });
+      return;
+    }
+
+    if (target.matches('[data-pref-count]')) {
+      const count = Number(target.dataset.prefCount);
+      if (count) savePathPrefs({ preferredCount: count });
+      return;
+    }
+
+    if (target.matches('[data-path-start]')) {
+      startPath(target.dataset.pathStart);
+      return;
+    }
+
+    if (target.matches('[data-unit-toggle]')) {
+      const id = target.dataset.unitToggle;
+      state.expandedUnitId = String(state.expandedUnitId || '') === String(id) ? null : id;
+      if (state.path) renderPathMap(state.path);
+      return;
+    }
+
+    if (target.matches('[data-unit-close]')) {
+      state.expandedUnitId = null;
+      if (state.path) renderPathMap(state.path);
+      return;
+    }
+
+    if (target.matches('[data-path-unit-start]')) {
+      startPath('unit', target.dataset.pathUnitStart);
+      return;
+    }
+
+    if (target.matches('[data-path-placement]')) {
+      startPath('placement', target.dataset.pathPlacement, 5);
       return;
     }
 
@@ -1297,6 +1938,25 @@
     if (target.id === 'summary-again') {
       const summary = state.summary;
       if (!summary) return;
+      if (summary.isPath || summary.pathResult) {
+        const pr = summary.pathResult;
+        if (pr && pr.placementPassed) {
+          const unlockedObj = pr.unlockedUnit;
+          const nextUnitId = (unlockedObj && typeof unlockedObj === 'object' && unlockedObj.id)
+            ? unlockedObj.id
+            : (pr.unlockedUnitId || pr.unitId || (state.lastPathParams && state.lastPathParams.unitId));
+          if (nextUnitId) {
+            startPath('unit', nextUnitId);
+            return;
+          }
+        }
+        if (state.lastPathParams) {
+          startPath(state.lastPathParams.mode, state.lastPathParams.unitId, state.lastPathParams.count);
+          return;
+        }
+        startPath('smart');
+        return;
+      }
       if (summary.mode === 'task' && summary.taskId) startTask(summary.taskId);
       else if (summary.practice) startPractice(summary.practice.theme);
       return;
